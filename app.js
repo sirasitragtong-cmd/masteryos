@@ -427,10 +427,10 @@ function repeatProgress(state,studentIds,filters = {}) {
 }
 
 function suggestedRetry(state,studentId,filters = {}) {
-  const eligible = new Set(eligibleQuestions(state,filters).map(question => question.id));
+  const eligible = new Map(eligibleQuestions(state,filters).map(question => [question.id,question.activeRevisionId]));
   let recent;
   for (const attempt of state.attempts) {
-    if (attempt.studentId !== studentId || !eligible.has(attempt.questionId)) continue;
+    if (attempt.studentId !== studentId || eligible.get(attempt.questionId) !== attempt.revisionId) continue;
     const interacted = attempt.dataOrigin === 'DEMO_INTERACTION';
     const previousInteraction = recent?.dataOrigin === 'DEMO_INTERACTION';
     if (!recent || (interacted && !previousInteraction) ||
@@ -521,8 +521,8 @@ function shell(role,page,content,pending,warning,recoveryAction = '',mode = 'rea
   const nav = menu.map(([slug,label,glyph,short]) =>
     '<a class="nav-link" href="#' + role + '/' + slug + '"' + (page === slug ? ' aria-current="page"' :
       role === 'faculty' && ((page === 'learners' && slug === 'analytics') || (page === 'plan' && slug === 'overview')) ? ' aria-current="location"' : '') +
-    ' aria-label="' + esc(label + (short && !label.includes(short) ? ' · ' + short : '') + (slug === 'queue' && pending ? ' ' + pending + ' รายการรอตรวจ' : '')) + '">' + icon(glyph,19) + '<span class="nav-full">' + esc(label) + '</span><span class="nav-short">' +
-    esc(short ?? label) + '</span>' + (slug === 'queue' && pending ? '<span class="nav-count" aria-hidden="true">' + pending + '</span>' : '') +
+    '>' + icon(glyph,19) + '<span class="nav-full">' + esc(label) + '</span> <span class="nav-short">' +
+    esc(short ?? label) + '</span>' + (slug === 'queue' && pending ? ' <span class="nav-count">' + pending + '</span> <span class="sr-only">รายการรอตรวจ</span>' : '') +
     '</a>').join('');
   const switches = Object.entries(roleLabel).map(([value,label]) =>
     '<a href="#' + value + '/' + MENUS[value][0][0] + '"' + (value === role ? ' aria-current="true"' : '') + '>' + esc(label) + '</a>').join('');
@@ -548,11 +548,13 @@ const module1 = (() => {
 const { CLOS, DEMO_STUDENT } = module2;
 const { QUESTION_SKILLS, UNCLASSIFIED_SKILL, skillInfo, skillLabel, skillOf } = module3;
 const { masteryBySkill, repeatProgress, suggestedRetry } = module4;
-const { badge, button, cardHead, cloChip, esc, pct } = module6;
+const { badge, button, cloChip, esc, pct } = module6;
 
 
 
 
+
+const skillShortcut = () => button('ดูระดับและการฝึกซ้ำ','jump-to-skills','btn secondary','down');
 
 const skillTag = revision => badge(skillLabel(skillOf(revision)),skillInfo(skillOf(revision)).tone);
 
@@ -563,22 +565,29 @@ function skillOptions(selected,{empty = 'เลือกระดับโจท
 }
 
 function skillRows(rows,unit) {
-  if (!rows.length) return '<p class="muted">ไม่มีข้อสอบที่อนุมัติในตัวกรองนี้</p>';
   return `<ul class="skill-metrics">${rows.map(row => `<li>
     <h3><span class="badge ${row.tone}">${esc(skillLabel(row.id))}</span></h3>
-    <dl><div><dt>คะแนนความเข้าใจ</dt><dd><strong>${pct(row.mastery)}</strong><small>ถูกล่าสุด ${row.correct}/${row.assessed} ${unit}</small></dd></div>
-    <div><dt>ความครอบคลุม</dt><dd><strong>${pct(row.coverage,'ไม่มีข้อสอบ')}</strong><small>ประเมิน ${row.assessed}/${row.available} ${unit}</small></dd></div></dl>
+    ${!row.available ? '<p class="muted">ยังไม่มีข้อสอบที่อนุมัติระดับนี้</p>' : `<dl><div><dt>คะแนนความเข้าใจ</dt><dd><strong>${pct(row.mastery)}</strong><small>ถูกล่าสุด ${row.correct}/${row.assessed} ${unit}</small></dd></div>
+    <div><dt>ความครอบคลุม</dt><dd><strong>${pct(row.coverage,'ไม่มีข้อสอบ')}</strong><small>ประเมิน ${row.assessed}/${row.available} ${unit}</small></dd></div></dl>`}
   </li>`).join('')}</ul>`;
 }
 
-function changes(state,ids,context,filters) {
+function changes(state,ids,context,filters,candidate,assessed) {
   const report = repeatProgress(state,ids,filters);
   if (!report.count) {
-    const hint = context === 'cohort' ? 'คู่เปรียบเทียบปรากฏเมื่อผู้เรียนคนเดิมส่งข้อเดิมในฉบับปัจจุบันอย่างน้อยสองครั้ง'
-      : ids[0] === DEMO_STUDENT
-        ? (context === 'student' ? 'ลองใน 1 นาที · กดฝึกซ้ำหนึ่งข้อด้านบน ส่งคำตอบ แล้วกดฝึกข้อนี้อีกครั้ง'
-          : 'ลองใน 1 นาที · สลับเป็นนักศึกษา เปิดผลการเรียน แล้วส่งข้อเดิมสองครั้ง')
-        : 'ผู้เรียนคนนี้เป็นข้อมูลตัวอย่าง การฝึกในเดโมใช้โปรไฟล์ S01';
+    let hint;
+    if (context === 'student') {
+      hint = candidate ? 'ลองใน 1 นาที · กดฝึกซ้ำหนึ่งข้อด้านบน ส่งคำตอบ แล้วกดฝึกข้อนี้อีกครั้ง'
+        : 'เริ่มจากฝึกตามตัวกรอง แล้วกดฝึกข้อนี้อีกครั้งจากผลชุด';
+    } else if (context === 'cohort') {
+      hint = assessed ? 'คู่เปรียบเทียบปรากฏเมื่อผู้เรียนคนเดิมส่งข้อเดิมในฉบับปัจจุบันอย่างน้อยสองครั้ง'
+        : 'ให้ผู้เรียนเริ่มฝึกตามตัวกรองก่อน แล้วฝึกข้อเดิมอีกครั้งเพื่อเก็บคู่เปรียบเทียบ';
+    } else if (ids[0] === DEMO_STUDENT) {
+      hint = candidate ? 'สลับเป็นนักศึกษา เปิดผลการเรียน แล้วใช้ทางลัดฝึกซ้ำหนึ่งข้อ'
+        : 'สลับเป็นนักศึกษา เปิดผลการเรียน แล้วฝึกตามตัวกรองก่อนลองข้อเดิมจากผลชุด';
+    } else {
+      hint = 'ผู้เรียนคนนี้เป็นข้อมูลตัวอย่าง การฝึกในเดโมใช้โปรไฟล์ S01';
+    }
     return `<div class="repeat-empty"><strong>ยังไม่มีข้อมูลเปรียบเทียบ</strong><p>${hint}</p></div>`;
   }
   const delta = report.difference;
@@ -604,30 +613,32 @@ function skillPanelResults(state,ids,context,filters) {
   const unit = context === 'cohort' ? 'คู่ผู้เรียน–ข้อสอบ' : 'ข้อ';
   const rows = masteryBySkill(state,ids,filters);
   const count = rows.reduce((total,row) => total + row.available,0);
-  const retry = isStudent && suggestedRetry(state,ids[0],filters);
+  const candidate = context !== 'cohort' && ids[0] === DEMO_STUDENT && count > 0 && suggestedRetry(state,ids[0],filters);
+  const assessed = rows.reduce((total,row) => total + row.assessed,0);
   return `<section aria-labelledby="skill-score-heading"><h3 id="skill-score-heading">ผลแยกตามระดับโจทย์</h3>
-    ${skillRows(rows,unit)}
+    ${count ? skillRows(rows,unit) : '<p class="notice skill-empty">ยังไม่มีข้อสอบที่อนุมัติสำหรับตัวกรองนี้ ลองเลือกทุกระดับหรือเปลี่ยน CLO</p>'}
     ${isStudent ? `<div class="actions skill-actions"><button type="submit" class="btn primary" form="skill-filter-form"${count ? '' : ' disabled'}>ฝึกตามตัวกรอง</button>
-      <span class="muted">พร้อมฝึก ${count} ข้อ · ชุดละไม่เกิน 5 ข้อ</span></div>` : ''}</section>
-    <section class="repeat-section" aria-labelledby="repeat-heading">
-      <div class="card-head"><div><h3 id="repeat-heading">พัฒนาการจากการฝึกซ้ำ</h3><p>เทียบครั้งแรกกับครั้งล่าสุดที่ส่งเองในข้อฉบับเดียวกัน</p></div>
-      ${retry ? button('ฝึกซ้ำหนึ่งข้อ · ' + retry,'retry-question','btn secondary','',retry) : ''}</div>
-      ${changes(state,ids,context,filters)}
-    </section>`;
+      ${count ? `<span class="muted">พร้อมฝึก ${count} ข้อ · ชุดละไม่เกิน 5 ข้อ</span>` : ''}</div>` : ''}</section>
+    ${count ? `<section class="repeat-section" aria-labelledby="repeat-heading">
+      <div class="card-head"><div><h3 id="repeat-heading">การเปลี่ยนแปลงจากการฝึกซ้ำ</h3><p>เทียบครั้งแรกกับครั้งล่าสุดที่ส่งเองในข้อฉบับเดียวกัน โดยไม่นับข้อมูลตั้งต้น</p></div>
+      ${isStudent && candidate ? button('ฝึกซ้ำหนึ่งข้อ · ' + candidate,'retry-question','btn secondary','',candidate) : ''}</div>
+      ${changes(state,ids,context,filters,candidate,assessed)}
+    </section>` : ''}`;
 }
 
 function skillPanel(state,ids,context,filters = {}) {
   return `<section class="card skill-panel" aria-labelledby="skill-heading">
-    ${cardHead('ระดับโจทย์และพัฒนาการ','ดูทักษะที่ข้อสอบประเมิน และดูผลจากคำตอบที่ส่งซ้ำแยกกัน')}
+    <div class="card-head"><div><h2 id="skill-heading" tabindex="-1">ระดับโจทย์และพัฒนาการ</h2><p>ดูทักษะที่ข้อสอบประเมิน และดูผลจากคำตอบที่ส่งซ้ำแยกกัน</p></div></div>
     <details class="skill-guide"><summary>อ่านระดับโจทย์และคะแนนอย่างไร</summary>
       <p>ระดับเป็นกรอบสาธิตสำหรับทักษะที่โจทย์ประเมิน แต่ละ CLO มีได้ทุกระดับ ระดับโจทย์แยกจากคะแนนของผู้เรียน และไม่ได้วัดความยากของข้อสอบ</p>
       <ul>${QUESTION_SKILLS.map(skill => `<li><strong>${esc(skillLabel(skill.id))}</strong> · ${esc(skill.description)}</li>`).join('')}</ul>
-      <p>คะแนนและความครอบคลุมใช้คำตอบล่าสุดรวมข้อมูลตัวอย่าง ส่วนพัฒนาการใช้เฉพาะคำตอบที่ส่งเองอย่างน้อยสองครั้งในข้อสอบฉบับปัจจุบัน</p>
+      <p>คะแนนและความครอบคลุมใช้คำตอบล่าสุดรวมข้อมูลตัวอย่าง ข้อที่ยังไม่จัดระดับยังนับในคะแนนรวม ส่วนการฝึกซ้ำเทียบคำตอบที่ส่งเองอย่างน้อยสองครั้งในข้อสอบฉบับปัจจุบัน ผลนี้ใช้ทบทวนการฝึกและยังไม่ยืนยันสมรรถนะถาวร</p>
     </details>
     <form id="skill-filter-form" class="skill-filters" data-form="skill-practice">
       <label class="field">ผลลัพธ์การเรียนรู้<select id="skill-clo" name="clo"><option value="">ทุก CLO</option>
       ${CLOS.map(clo => `<option value="${clo.id}"${filters.clo === clo.id ? ' selected' : ''}>${esc(clo.id + ' · ' + clo.name)}</option>`).join('')}</select></label>
       <label class="field">ระดับของโจทย์<select id="skill-filter" name="skillLevel">${skillOptions(filters.skillLevel,{empty:'ทุกระดับ',unclassified:true})}</select></label>
+      ${button('ล้างตัวกรอง','clear-skill-filters','btn quiet')}
       <p class="form-error" data-error role="alert" tabindex="-1"></p>
     </form>
     <p id="skill-update" class="sr-only" role="status" aria-atomic="true"></p>
@@ -635,7 +646,7 @@ function skillPanel(state,ids,context,filters = {}) {
   </section>`;
 }
 
-return { skillTag, skillOptions, skillPanelResults, skillPanel };
+return { skillShortcut, skillTag, skillOptions, skillPanelResults, skillPanel };
 })();
 const module7 = (() => {
 const { CLOS } = module2;
@@ -1959,7 +1970,7 @@ function studentPractice(state,resultId,finalFeedback) {
 return { practiceLabel, progressText, progressTrail, setScore, historyAnswers, studentPractice };
 })();
 const module15 = (() => {
-const { skillPanel } = module1;
+const { skillPanel, skillShortcut } = module1;
 const { CLOS, COURSE, COURSE_CODE, DEMO_STUDENT, THRESHOLDS, studentName } = module2;
 const { currentSession, mastery, practiceItems, recommend } = module5;
 const { historyAnswers, practiceLabel, progressText, progressTrail, setScore } = module16;
@@ -2070,7 +2081,7 @@ function studentJourney(state) {
 function studentMastery(state,skillFilters) {
   const stats = mastery(state,[DEMO_STUDENT]);
   const next = recommend(state,DEMO_STUDENT);
-  return heading('ผลการเรียน','ดูภาพรวมของสิ่งที่เข้าใจและเลือกหัวข้อที่จะฝึกต่อ') +
+  return heading('ผลการเรียน','ดูภาพรวมของสิ่งที่เข้าใจและเลือกหัวข้อที่จะฝึกต่อ',skillShortcut()) +
     `<div class="mastery-grid">${overallCard(stats)}<section class="mastery-method">${cardHead('คะแนนนี้มาจากอะไร')}
     <p>นับคำตอบล่าสุดของแต่ละข้อในฉบับปัจจุบัน ความครอบคลุมบอกว่าประเมินไปกี่ข้อ ส่วนจำนวนครั้งรวมการตอบซ้ำและข้อสอบฉบับก่อนหน้า</p>
     <div class="legend">${badge('ต่ำกว่า ' + THRESHOLDS.developing + '% · ลองฝึกเพิ่ม','amber')}${badge(THRESHOLDS.developing + ' ถึงต่ำกว่า ' + THRESHOLDS.proficient + '% · กำลังพัฒนา','blue')}${badge(THRESHOLDS.proficient + '% ขึ้นไป · เข้าใจดี','teal')}</div>
@@ -2088,7 +2099,7 @@ return { dailyProgress, studentDashboard, studentJourney, studentMastery };
 })();
 const module17 = (() => {
 const { matchesQuestionScope } = module3;
-const { skillOptions, skillPanel, skillTag } = module1;
+const { skillOptions, skillPanel, skillShortcut, skillTag } = module1;
 const { CLOS, COURSE, DEMO_STUDENT, studentName } = module2;
 const { learnerHistory, mastery, recommend } = module5;
 const { analysisNav, badge, button, cloChip, empty, esc, heading, icon, letter, pct, routeLink, subjectArt } = module6;
@@ -2232,7 +2243,7 @@ function facultyLearner(state,student,mode,filters,skillFilters) {
     <div><dt>คะแนนความเข้าใจ</dt><dd><strong>${pct(stats.percent)}</strong><small>${correctCount(stats)}</small></dd></div>
     <div><dt>ความครอบคลุม</dt><dd><strong>${coverage(stats)}</strong><small>${assessedCount(stats)}</small></dd></div>
     <div><dt>ส่งคำตอบทั้งหมด</dt><dd><strong>${stats.attempts} <span>ครั้ง</span></strong><small>รวมการตอบซ้ำและข้อสอบฉบับก่อนหน้า</small></dd></div></dl>
-    <p class="simulation-caption">${local} · หน้าฝึกของนักศึกษาใช้รหัส ${DEMO_STUDENT}</p></section>
+    <p class="simulation-caption">${local} · หน้าฝึกของนักศึกษาใช้รหัส ${DEMO_STUDENT}</p><div class="learner-skill-shortcut">${skillShortcut()}</div></section>
     <section class="learner-review" aria-labelledby="learner-review-heading"><span class="tile violet">${icon('book',21)}</span>
       <div><h2 id="learner-review-heading">หัวข้อชวนทบทวน</h2><p><strong>${esc(next.name)}</strong></p><p>${esc(reason)}</p>
         ${missed ? `<p>รวมทุก CLO ยังมี ${missed} ข้อที่ตอบผิดล่าสุด</p>` : stats.assessed ? '<p>ยังไม่มีข้อที่ตอบผิดในคำตอบล่าสุดของข้อสอบฉบับปัจจุบัน</p>' : ''}</div>
@@ -8392,24 +8403,56 @@ function teachingMode(counts) {
   const {assessed,eligible,correct,masteryPct,coveragePct} = counts;
   if (!assessed) return {
     mode:'unassessed',reason:eligible ? 'ยังไม่มีคำตอบจากข้อสอบฉบับปัจจุบัน จึงยังประเมินความเข้าใจไม่ได้'
-      : 'ยังไม่มีข้อสอบฉบับปัจจุบันในขอบเขตนี้ให้ประเมิน',
-    task:'ลองเริ่มด้วยโจทย์สั้นหนึ่งข้อแล้วฟังเหตุผลของคำตอบ เพื่อเก็บหลักฐานตั้งต้น'
+      : 'ยังไม่มีข้อสอบฉบับปัจจุบันในขอบเขตนี้ให้ประเมิน'
   };
   if (correct === assessed && assessed === eligible) return {
-    mode:'complete',reason:'ตอบถูกทุกข้อที่ประเมินและมีคำตอบครอบคลุมชุดข้อสอบฉบับปัจจุบัน',
-    task:'ลองเปลี่ยนตัวอย่างในกติกาเดิม แล้วขอให้ผู้เรียนถ่ายโอนเหตุผลไปใช้กับกรณีใหม่'
+    mode:'complete',reason:'ตอบถูกทุกข้อที่ประเมินและมีคำตอบครอบคลุมชุดข้อสอบฉบับปัจจุบัน'
   };
   if (masteryPct < 80) return {
-    mode:'review',reason:'มีคำตอบที่คลาดเคลื่อนในข้อที่ประเมินแล้ว ควรดูเหตุผลในคำตอบก่อนเลือกว่าต้องทบทวนตรงไหน',
-    task:'เลือกคำตอบที่พลาดมาชวนอธิบายทีละขั้น แล้วให้ตอบโจทย์ใกล้เคียงอีกครั้ง'
+    mode:'review',reason:'มีคำตอบที่คลาดเคลื่อนในข้อที่ประเมินแล้ว ควรดูเหตุผลในคำตอบก่อนเลือกว่าต้องทบทวนตรงไหน'
   };
   if (assessed < 3 || coveragePct < 50) return {
-    mode:'sparse',reason:'ผลที่ประเมินแล้วอยู่ในระดับดี แต่ยังมีคำตอบไม่พอสำหรับสรุปครอบคลุมทั้ง CLO',
-    task:'เติมโจทย์จากส่วนที่ยังไม่ประเมินและให้ผู้เรียนอธิบายเหตุผลก่อนสรุปผลการฝึก'
+    mode:'sparse',reason:'ผลที่ประเมินแล้วอยู่ในระดับดี แต่ยังมีคำตอบไม่พอสำหรับสรุปครอบคลุมทั้ง CLO'
   };
   return {
-    mode:'reinforce',reason:'คำตอบส่วนใหญ่ถูกแล้ว ลองตรวจส่วนที่ยังไม่ได้ประเมินหรือยังมีคำตอบคลาดเคลื่อน',
-    task:'ให้ทำกรณีใกล้เคียงอีกหนึ่งกรณี แล้วระบุข้อมูลที่ใช้ตัดสินใจด้วยตนเอง'
+    mode:'reinforce',reason:'คำตอบส่วนใหญ่ถูกแล้ว ลองตรวจส่วนที่ยังไม่ได้ประเมินหรือยังมีคำตอบคลาดเคลื่อน'
+  };
+}
+
+const openChecks = {
+  transport:'อธิบายว่าทิศทางและการใช้พลังงานสัมพันธ์กันอย่างไร ถ้าเปลี่ยนเงื่อนไขหนึ่งข้อ จะอธิบายผลต่างอย่างไร?',
+  receptor:'อธิบายว่าหลักฐานการจับตัวรับกับหลักฐานการตอบสนองบอกอะไรต่างกัน และต้องดูข้อมูลใดเพื่อแยกสองอย่างนี้?',
+  enzyme:'วาดลำดับการเปลี่ยนสารและอธิบายว่าข้อมูลใดช่วยบอกว่าขั้นไหนอาศัยเอนไซม์?',
+  signal:'อธิบายว่าเส้นทางใดจำเป็นต่อการส่งสัญญาณ และจะตรวจจุดใดก่อนเมื่อผลในแบบจำลองต่างจากที่คาด?',
+  timeline:'อธิบายว่าลำดับเหตุการณ์ช่วยบอกอะไรได้บ้าง และต้องขอหลักฐานใดเพิ่มก่อนสรุปเหตุ?',
+  evidence:'เลือกข้อมูลหนึ่งชิ้นที่ช่วยชั่งน้ำหนักข้อสรุป แล้วอธิบายว่าข้อมูลแบบใดจะทำให้เปลี่ยนข้อสรุป?',
+  interpret:'อธิบายว่าจะใช้ค่าก่อนและหลังของตัวชี้วัดเทียบกับเกณฑ์อย่างไร และถ้าขาดค่าใดค่าหนึ่ง ข้อสรุปจะเปลี่ยนอย่างไร?',
+  cause:'เสนอคำอธิบายอีกแบบหนึ่ง แล้วระบุว่าข้อมูลใดจะช่วยแยกคำอธิบายทั้งสอง?',
+  criteria:'อธิบายว่าตรวจเงื่อนไขใดก่อน ถ้าข้อมูลขาดหนึ่งเงื่อนไขจะชะลอหรือปรับการตัดสินใจอย่างไร?',
+  compare:'เลือกเกณฑ์ที่ช่วยแยกสองทางเลือกได้ชัดที่สุด แล้วอธิบายว่าจะเปลี่ยนการเลือกเมื่อเงื่อนไขใดเปลี่ยน?',
+  goal:'อธิบายว่าเป้าหมายกับข้อจำกัดมีผลต่อการจัดลำดับทางเลือกต่างกันอย่างไร?',
+  monitor:'อธิบายว่าสัญญาณแบบใดทำให้ทบทวนแผนติดตาม และต้องการข้อมูลอะไรเพิ่มก่อนตัดสินใจ?'
+};
+
+function topicGuidance(counts) {
+  if (!counts?.eligible) return {
+    mode:'collect',reason:'หัวข้อนี้ยังไม่มีข้อที่อนุมัติและเชื่อมไว้ จึงยังไม่มีผลเฉพาะหัวข้อ',
+    task:'เริ่มด้วยคำถามปลายเปิดของหัวข้อนี้เพื่อเก็บข้อมูลตั้งต้น'
+  };
+  if (!counts.assessed) return {
+    mode:'collect',reason:'หัวข้อนี้มีข้อที่ใช้ประเมินได้แล้ว แต่ยังไม่มีคำตอบในขอบเขตที่เลือก',
+    task:'ให้ผู้เรียนลองอธิบายเหตุผลจากกติกาของหัวข้อนี้ก่อนเก็บคำตอบเพิ่ม'
+  };
+  const unit = counts.unit === 'question' ? 'ข้อ' : 'คู่ผู้เรียน–ข้อสอบ';
+  const sample = counts.assessed <= 2 ? ` ข้อมูลจาก ${counts.assessed} ${unit}นี้ใช้เป็นเบาะแสเฉพาะข้อที่ลอง` : '';
+  const reason = `หัวข้อนี้ถูกล่าสุด ${counts.correct}/${counts.assessed} ${unit}${sample}`;
+  if (counts.correct < counts.assessed) return {
+    mode:'review',reason,
+    task:'ชวนผู้เรียนอธิบายขั้นที่คลาดเคลื่อนในหัวข้อนี้ แล้วเทียบเหตุผลกับอีกกรณีในแบบจำลอง'
+  };
+  return {
+    mode:'compare',reason,
+    task:'ให้ผู้เรียนอธิบายเหตุผลที่ใช้ในหัวข้อนี้ แล้วลองนำไปใช้กับกรณีที่เปลี่ยนเงื่อนไขหนึ่งอย่าง'
   };
 }
 
@@ -8428,22 +8471,18 @@ function recommendTeaching(state,topic,{match,scope,questionRefs = []} = {}) {
   const topicEvidence = topicResults(state,ids,confirmed.clo,questionRefs,unit);
   const decision = teachingMode(counts);
   const [name,task] = activities[confirmed.profileKey];
-  const item = draftPlanQuestion(topic,confirmed);
+  const guidance = topicGuidance(topicEvidence);
   const anchor = topic.conditions[0] || topic.title;
   const roleTask = scope.kind === 'cohort'
     ? 'ให้ตอบสั้น ๆ เป็นรายคนก่อนคุยร่วมกัน เพื่อเห็นวิธีคิดที่ต่างกัน'
     : 'ให้ผู้เรียนอธิบายกับอาจารย์โดยใช้คำของตนเอง';
   return {
     status:'ready',evidence,match:confirmed,scope:{kind:scope.kind,...(scope.kind === 'learner' ? {studentId:ids[0]} : {}),learners:ids.length},
-    cloEvidence:counts,topicEvidence,mode:decision.mode,reason:decision.reason,
+    cloEvidence:counts,topicEvidence,topicGuidance:guidance,mode:decision.mode,reason:decision.reason,
     activity:{
-      name,anchor,fromPlan:[...topic.activities],steps:[decision.task,task,
+      name,anchor,fromPlan:[...topic.activities],steps:[guidance.task,task,
         ...topic.activities.map(instruction => 'ใช้กิจกรรมจากแผน “' + instruction + '”'),roleTask],
-      check:item.check ?? {
-        prompt:anchor ? `ข้อมูลหรือกติกาข้อใดใน «${anchor}» ใช้รองรับข้อสรุปของคุณ?`
-          : 'ระบุข้อมูลหนึ่งอย่างที่ต้องเพิ่มก่อนอธิบายข้อสรุปของบทนี้',
-        expected:null
-      }
+      check:{context:anchor,prompt:openChecks[confirmed.profileKey],expected:null}
     },
     review:'คำแนะนำใช้ข้อมูลจำลองและเกณฑ์สาธิต อาจารย์ตรวจหลักฐานและเลือกกิจกรรมก่อนปรับแผน'
   };
@@ -8733,7 +8772,8 @@ function planSteps(page,workspace) {
   return `<nav class="plan-steps" aria-label="ขั้นตอนแผนการสอน"><ol>${stepList.map(([step,label],index) => {
     const path = page.plan && index > 1 ? locationFor(page.plan,step) : 'plan/' + step;
     const go = index === 0 || (index === 1 && workspace.analysis) || (index > 1 && page.plan);
-    const content = `<span class="plan-step-n" aria-hidden="true">${index + 1}</span><span>${label}</span>`;
+    const caption = step === 'topics' ? `<span class="plan-step-full">${label}</span><span class="plan-step-short">ตรวจหัวข้อ</span>` : label;
+    const content = `<span class="plan-step-n" aria-hidden="true">${index + 1}</span><span>${caption}</span>`;
     return `<li>${go ? `<a href="#faculty/${path}"${page.step === step ? ' aria-current="step"' : ''}>${content}</a>`
       : `<span class="plan-step-disabled">${content}</span>`}</li>`;
   }).join('')}</ol></nav>`;
@@ -8808,10 +8848,17 @@ function questionsPanel(state,plan) {
     }).join('')}</div></section>`;
 }
 
-function planAdvice(state,plan,workspace) {
+const adviceDraftKey = (planId,topicId,scopeId) => planId + ':' + topicId + ':' + scopeId;
+
+function planAdviceSelection(state,plan,workspace) {
   const topic = plan.topics.find(item => item.id === workspace.topicId) ?? plan.topics[0];
   const scope = planScope(state,workspace.scope) ?? {kind:'cohort'};
   const scopeId = scope.studentId ?? 'cohort';
+  return {topic,scope,scopeId};
+}
+
+function planAdvice(state,plan,workspace) {
+  const {topic,scope,scopeId} = planAdviceSelection(state,plan,workspace);
   const refs = planQuestionRefs(state,plan.id,topic.id);
   const result = teachingEngine.advise(state,topic,{match:topic,scope,questionRefs:refs});
   return {topic,scopeId,result,choice:adjustmentFor(plan,topic.id,scopeId)};
@@ -8822,11 +8869,11 @@ function suggestedActivity(result) {
     'คำถามเช็กความเข้าใจ — ' + result.activity.check.prompt].join('\n');
 }
 
-function metricsBox(label,metrics,none) {
-  if (!metrics?.eligible) return `<article class="plan-metric"><h3>${label}</h3><p>${none}</p></article>`;
+function metricsBox(label,metrics,none,extra = '') {
+  if (!metrics?.eligible) return `<article class="plan-metric"><h3>${label}</h3><p>${none}</p>${extra}</article>`;
   const unit = metrics.unit === 'question' ? 'ข้อ' : 'คู่ผู้เรียน–ข้อสอบ';
   return `<article class="plan-metric"><h3>${label}</h3><strong>${pct(metrics.masteryPct)}</strong>
-    <p>ถูกล่าสุด ${metrics.correct}/${metrics.assessed} ${unit}</p><p>ประเมินแล้ว ${metrics.assessed}/${metrics.eligible} ${unit} · ${pct(metrics.coveragePct)}</p></article>`;
+    ${metrics.assessed ? `<p>ถูกล่าสุด ${metrics.correct}/${metrics.assessed} ${unit}</p>` : ''}<p>ประเมินแล้ว ${metrics.assessed}/${metrics.eligible} ${unit} · ${pct(metrics.coveragePct)}</p>${extra}</article>`;
 }
 
 function skillAdvice(state,topic,scopeId) {
@@ -8847,42 +8894,49 @@ function advicePanel(state,plan,workspace) {
   const option = (value,label,selected) => `<option value="${esc(value)}"${value === selected ? ' selected' : ''}>${esc(label)}</option>`;
   const scopeOptions = option('cohort','ทั้งกลุ่ม',scopeId) + state.students.map(student =>
     option(student.id,studentName(student) + ' · ' + student.id,scopeId)).join('');
-  const editing = workspace.pendingAdjustment;
-  const activityText = editing?.planId === plan.id && editing.topicId === topic.id && editing.scope === scopeId
-    ? editing.text : choice?.activity ?? suggestedActivity(result);
+  const scopeLabel = scopeId === 'cohort' ? 'ทั้งกลุ่ม'
+    : studentName(state.students.find(student => student.id === scopeId)) + ' · ' + scopeId;
+  const activityText = workspace.adjustmentDrafts.get(adviceDraftKey(plan.id,topic.id,scopeId))
+    ?? choice?.activity ?? suggestedActivity(result);
+  const skillContext = skillAdvice(state,topic,scopeId);
+  const skillDetails = skillContext ? '<details><summary>ดูหลักฐานแยกตามระดับโจทย์</summary>' + skillContext + '</details>' : '';
   const exportable = plan.adjustments.some(item => item.scope === scopeId);
   return `<section class="plan-advice"><h2>ปรับการสอน</h2>
-    <form class="plan-pickers" data-form="plan-advice-view">
+    <form id="plan-advice-picker" class="plan-pickers" data-form="plan-advice-view" data-shown-topic="${esc(topic.id)}" data-shown-scope="${esc(scopeId)}">
       <label class="field">หัวข้อ<select name="topic">${plan.topics.map(item => option(item.id,item.title,topic.id)).join('')}</select></label>
       <label class="field">ขอบเขต<select name="scope">${scopeOptions}</select></label>
       <button class="btn secondary" type="submit">ดูคำแนะนำล่าสุด</button>
     </form>
+    <p id="plan-advice-pending" class="plan-advice-pending" role="status" aria-atomic="true"></p>
+    <p class="plan-viewing"><strong>กำลังดูผลของ ${esc(scopeLabel)}</strong> · ${esc(topic.title)}</p>
     ${result.status !== 'ready' ? `<p role="status">${esc(result.message)}</p>` : `<div class="plan-metrics">
-       ${metricsBox('หลักฐานจาก ' + esc(topic.clo),result.cloEvidence,'ยังไม่มีข้อที่เข้าเกณฑ์ใน CLO นี้')}
-       ${metricsBox('ผลเฉพาะข้อจากหัวข้อนี้',result.topicEvidence,'ยังไม่มีข้อสอบฉบับที่อนุมัติและเชื่อมกับหัวข้อนี้ ใช้ผล CLO เป็นบริบทได้')}
+       ${metricsBox('ภาพรวม CLO · ' + esc(topic.clo),result.cloEvidence,'ยังไม่มีข้อที่เข้าเกณฑ์ใน CLO นี้',skillDetails)}
+       ${metricsBox('หัวข้อนี้',result.topicEvidence,'ยังไม่มีข้อสอบฉบับที่อนุมัติและเชื่อมกับหัวข้อนี้')}
     </div>
     <div class="plan-advice-grid"><article class="card"><h3>กิจกรรมเดิม</h3>
       ${topic.activities.length ? `<ul>${topic.activities.map(item => `<li>${esc(item)}</li>`).join('')}</ul>` : '<p class="muted">แผนต้นทางยังไม่ได้ระบุกิจกรรม</p>'}
       ${planCitation(topic.source)}</article>
       <article class="card plan-suggestion"><div class="question-meta">${cloChip(topic.clo)}${badge('AI ในเครื่อง','violet')}</div>
-      <h3>${esc(result.activity.name)}</h3><p>จากหลักฐานของ ${esc(topic.clo)} · ${esc(result.reason)}</p>
-      ${skillAdvice(state,topic,scopeId)}
-      ${result.topicEvidence?.assessed ? '' : '<p>หัวข้อนี้ยังไม่มีคำตอบเฉพาะจากแผน ลองใช้คำถามเช็กด้านล่างเพื่อเก็บข้อมูลตั้งต้น</p>'}
+      <h3>${esc(result.activity.name)}</h3><p>${esc(result.topicGuidance.reason)}</p>
       <ol>${result.activity.steps.map(step => `<li>${esc(step)}</li>`).join('')}</ol>
       <h4>คำถามเช็กความเข้าใจ</h4>
       ${result.activity.check.context ? `<p class="muted">${esc(result.activity.check.context)}</p>` : ''}
       <p>${esc(result.activity.check.prompt)}</p>
-      ${result.activity.check.expected ? `<details><summary>ดูเฉลย</summary><p>${esc(result.activity.check.expected)}</p></details>` : ''}
+      <p class="simulation-caption">ใช้ฟังเหตุผลเพื่อเช็กความเข้าใจโดยไม่นับคะแนน ก่อนนำไปวัดผลควรตรวจความซ้ำกับข้อสอบในคลัง</p>
       </article></div>
     <section class="card plan-decision"><h3>การตัดสินใจของอาจารย์</h3>
+      <p><strong>บันทึกสำหรับ ${esc(scopeLabel)}</strong> · ${esc(topic.title)}</p>
       ${choice ? `<p class="muted">บันทึกไว้ · ${esc(adjustmentLabel(choice.action))} สำหรับขอบเขตนี้</p><blockquote>${esc(choice.activity)}</blockquote>` : ''}
       <form data-form="plan-adjust" data-id="${esc(plan.id)}"><input type="hidden" name="topic" value="${esc(topic.id)}"><input type="hidden" name="scope" value="${esc(scopeId)}">
+      <fieldset id="plan-advice-controls" class="plan-advice-controls">
+      <legend class="sr-only">กิจกรรมและการส่งออกสำหรับ ${esc(scopeLabel)}</legend>
       <label class="field">ข้อความกิจกรรมที่จะใช้<textarea rows="5" name="activity" maxlength="3500" data-plan-activity>${esc(activityText)}</textarea></label>
       <div data-error class="form-error" role="alert" tabindex="-1"></div><div class="actions">
       <button type="submit" class="btn primary" value="accept">รับข้อเสนอ</button>
       <button type="submit" class="btn secondary" value="edit">แก้ก่อนใช้และบันทึก</button>
       <button type="submit" class="btn quiet" value="keep">คงกิจกรรมเดิม</button>
-      ${exportable ? button('ส่งออกแผน TXT','plan-export','btn secondary','download',plan.id) : ''}</div></form></section>`}</section>`;
+      ${exportable ? button('ส่งออกแผน TXT','plan-export','btn secondary','download',plan.id) : ''}</div>
+      ${exportable ? '<p class="simulation-caption">ส่งออกทุกหัวข้อของแผนในขอบเขตที่แสดง</p>' : ''}</fieldset></form></section>`}</section>`;
 }
 
 function facultyPlan(state,page,workspace,mode) {
@@ -8904,14 +8958,14 @@ function facultyPlan(state,page,workspace,mode) {
   return heading(title,description,actions) + planSteps(page,workspace) + views[step]();
 }
 
-return { planLink, planCitation, questionPlanEvidence, planRoute, planAdvice, suggestedActivity, facultyPlan };
+return { planLink, planCitation, questionPlanEvidence, planRoute, adviceDraftKey, planAdviceSelection, planAdvice, suggestedActivity, facultyPlan };
 })();
 const module18 = (() => {
 const { teachingEngine } = module19;
 const { choosePlanMatch } = module22;
 const { readPlanFile } = module24;
 const { confirmTeachingPlan, findPlan, linkedQuestion, planScope, revisedPlanText, savePlanAdjustment } = module14;
-const { planAdvice, planRoute, suggestedActivity } = module25;
+const { adviceDraftKey, planAdvice, planAdviceSelection, planRoute, suggestedActivity } = module25;
 
 
 
@@ -8923,7 +8977,7 @@ const allowedActions = new Set(['plan-example','plan-sample-download','plan-draf
 const allowedForms = new Set(['plan-analyze','plan-confirm','plan-advice-view','plan-adjust']);
 
 function createPlanWorkspace(api,readFile = readPlanFile) {
-  const view = {name:'',text:'',sourceName:'',fileMessage:'',analysis:null,drafts:[],scope:'cohort',topicId:'',pendingAdjustment:null};
+  const view = {name:'',text:'',sourceName:'',fileMessage:'',analysis:null,drafts:[],scope:'cohort',topicId:'',adjustmentDrafts:new Map()};
   let request = 0;
   let reading = false;
 
@@ -8970,7 +9024,39 @@ function createPlanWorkspace(api,readFile = readPlanFile) {
     }
   }
 
+  function pickerNeedsApply(picker) {
+    if (!picker?.elements) return false;
+    return picker.elements.namedItem('topic').value !== picker.dataset.shownTopic ||
+      picker.elements.namedItem('scope').value !== picker.dataset.shownScope;
+  }
+
+  const applyMessage = 'กดดูคำแนะนำล่าสุดเพื่อใช้หัวข้อและขอบเขตที่เพิ่งเลือก';
+
+  function syncAdvicePicker(picker) {
+    const pending = pickerNeedsApply(picker);
+    const status = document.querySelector('#plan-advice-pending');
+    const controls = document.querySelector('#plan-advice-controls');
+    if (controls) controls.disabled = pending;
+    const message = pending ? applyMessage : '';
+    if (status && status.textContent !== message) status.textContent = message;
+  }
+
+  function requireDisplayedAdvice(state,plan,topicId,scopeId) {
+    const route = planRoute(state,api.path());
+    const shown = planAdviceSelection(state,plan,view);
+    if (route.step !== 'advice' || route.plan?.id !== plan.id ||
+      pickerNeedsApply(document.querySelector('#plan-advice-picker')) ||
+      (topicId !== undefined && (shown.topic.id !== topicId || shown.scopeId !== scopeId))) {
+      throw Error(applyMessage);
+    }
+    return shown;
+  }
+
   function input(target) {
+    if (target.form?.id === 'plan-advice-picker' && ['topic','scope'].includes(target.name)) {
+      syncAdvicePicker(target.form);
+      return;
+    }
     const field = target.dataset?.planInput;
     if (field === 'name' || field === 'text') {
       cancelRead();
@@ -8987,8 +9073,8 @@ function createPlanWorkspace(api,readFile = readPlanFile) {
     if (target.dataset?.planActivity !== undefined) {
       const {plan,step} = planRoute(api.state(),api.path());
       if (plan && step === 'advice') {
-        const {topic,scopeId} = planAdvice(api.state(),plan,view);
-        view.pendingAdjustment = {planId:plan.id,topicId:topic.id,scope:scopeId,text:target.value};
+        const {topic,scopeId} = planAdviceSelection(api.state(),plan,view);
+        view.adjustmentDrafts.set(adviceDraftKey(plan.id,topic.id,scopeId),target.value);
       }
     }
   }
@@ -9009,10 +9095,13 @@ function createPlanWorkspace(api,readFile = readPlanFile) {
       return true;
     }
     if (name === 'plan-export') {
-      const plan = findPlan(api.state(),id);
-      const scope = planScope(api.state(),view.scope) ? view.scope : 'cohort';
-      if (plan?.adjustments.some(item => item.scope === scope)) {
-        api.download(revisedPlanText(plan,scope),'text/plain;charset=utf-8','PHARM-201-' + plan.id + '-revised.txt');
+      const state = api.state();
+      const plan = findPlan(state,id);
+      if (!plan) return true;
+      const {scopeId} = requireDisplayedAdvice(state,plan);
+      if (plan.adjustments.some(item => item.scope === scopeId)) {
+        const kind = scopeId === 'cohort' ? 'cohort' : 'individual';
+        api.download(revisedPlanText(plan,scopeId),'text/plain;charset=utf-8','PHARM-201-' + plan.id + '-' + kind + '-revised.txt');
       }
       return true;
     }
@@ -9083,20 +9172,24 @@ function createPlanWorkspace(api,readFile = readPlanFile) {
       api.go(plan.id + '/advice');
       return true;
     }
+    requireDisplayedAdvice(api.state(),plan,topicId,scope);
+    const draftKey = adviceDraftKey(plan.id,topicId,scope);
     const decision = submitter?.value;
     const activity = value('activity');
     const start = api.path();
-    if (decision === 'edit') view.pendingAdjustment = {planId:plan.id,topicId,scope,text:activity};
+    if (decision === 'edit') view.adjustmentDrafts.set(draftKey,activity);
+    const draftAtSubmit = view.adjustmentDrafts.get(draftKey);
     const committed = await api.mutate(state => {
       const live = findPlan(state,plan.id);
       if (!live) throw Error('ไม่พบแผนที่บันทึกไว้');
+      requireDisplayedAdvice(state,live,topicId,scope);
       const advice = planAdvice(state,live,{topicId,scope});
       const text = decision === 'accept' ? suggestedActivity(advice.result)
         : decision === 'keep' ? advice.topic.activities.join('\n') : activity;
       return savePlanAdjustment(state,live.id,topicId,scope,decision,text);
     });
     if (api.path() === start) {
-      view.pendingAdjustment = null;
+      if (view.adjustmentDrafts.get(draftKey) === draftAtSubmit) view.adjustmentDrafts.delete(draftKey);
       api.go(plan.id + '/advice');
       api.notify(committed.saved ? 'บันทึกการตัดสินใจของอาจารย์แล้ว' : 'เก็บการตัดสินใจไว้ชั่วคราวในแท็บนี้');
     }
@@ -9105,7 +9198,7 @@ function createPlanWorkspace(api,readFile = readPlanFile) {
 
   function reset() {
     cancelRead();
-    Object.assign(view,{name:'',text:'',sourceName:'',fileMessage:'',analysis:null,drafts:[],scope:'cohort',topicId:'',pendingAdjustment:null});
+    Object.assign(view,{name:'',text:'',sourceName:'',fileMessage:'',analysis:null,drafts:[],scope:'cohort',topicId:'',adjustmentDrafts:new Map()});
   }
 
   return {view,action,handlesForm:operation => allowedForms.has(operation),submit,input,fileSelected,cancelRead,reset};
@@ -9153,11 +9246,11 @@ function cohortChart(stats) {
 
 function gapCard(stats) {
   return `<section class="card gaps-card">${cardHead('ช่องว่างการเรียนรู้','เลือกหัวข้อเพื่อดูข้อสอบที่อนุมัติแล้ว')}
-    <ol class="gap-list">${rankedGaps(stats.byClo).map(clo => `<li><button type="button" class="gap-link" data-action="clo-bank" data-id="${esc(clo.id)}"
-    aria-label="${esc('ดูข้อสอบ ' + clo.id + ' ' + clo.name + ' ที่อนุมัติแล้ว ช่องว่าง ' + pct(clo.gap))}">
-    <span class="gap-heading"><strong>${esc(clo.name)}</strong><span class="gap-value">${pct(clo.gap)} ${icon('chevron',15)}</span></span>
+    <ol class="gap-list">${rankedGaps(stats.byClo).map(clo => `<li><button type="button" class="gap-link" data-action="clo-bank" data-id="${esc(clo.id)}">
+    <span class="gap-heading"><strong>${esc(clo.name)}</strong> <span class="gap-value">${pct(clo.gap)} ${icon('chevron',15)}</span></span>
     <span class="gap-track" aria-hidden="true"><span style="width:${clo.gap ?? 0}%"></span></span>
-    <small>${esc(clo.id)} · ประเมินแล้ว ${clo.assessed} / ${clo.available} คู่</small></button></li>`).join('')}</ol></section>`;
+    <small>${esc(clo.id)} · ประเมินแล้ว ${clo.assessed} / ${clo.available} คู่</small>
+    <span class="sr-only">เปิดคลังข้อสอบที่อนุมัติแล้วของหัวข้อนี้</span></button></li>`).join('')}</ol></section>`;
 }
 
 function reviewCard(question,compact = false) {
@@ -9173,10 +9266,12 @@ function facultyOverview(state) {
   const queue = pendingQuestions(state);
   const active = state.questions.filter(activeRevision).length;
   const tools = csvAction() + button('คืนค่าข้อมูลจำลอง','reset','btn secondary','reset');
-  return heading('ภาพรวม','ดูผลของกลุ่มผู้เรียนจำลองและตรวจโจทย์ก่อนนำไปใช้ฝึก',planLink('แผนการสอน','btn primary') + '<div class="overview-tools-desktop">' + tools + '</div>') +
+  const shortcuts = '<div class="overview-shortcuts">' + planLink('แผนการสอนและ AI','btn primary') +
+    routeLink('faculty','learners','ดูรายบุคคล','btn secondary') + '</div>';
+  return heading('ภาพรวม','ดูผลของกลุ่มผู้เรียนจำลองและตรวจโจทย์ก่อนนำไปใช้ฝึก',
+    shortcuts + '<div class="overview-tools-desktop">' + tools + '</div>') +
     `<div class="kpi-grid">${kpi('คะแนนความเข้าใจของกลุ่ม',pct(stats.percent),'ตอบถูก ' + stats.correct + ' จาก ' + stats.assessed + ' คู่','mastery')}
-    ${kpi('ผู้เรียนจำลอง',state.students.length,'หน้าของนักศึกษาใช้รหัส S01','users','blue',
-      routeLink('faculty','learners','ดูรายบุคคล','btn secondary'))}
+    ${kpi('ผู้เรียนจำลอง',state.students.length,'หน้าของนักศึกษาใช้รหัส S01','users','blue')}
     ${kpi('ข้อสอบที่อนุมัติแล้ว',active,'เฉพาะฉบับที่ใช้ฝึกปัจจุบัน','book','violet')}
     ${kpi('รอตรวจ',queue.length,queue.length ? 'ฉบับที่ส่งมาตรวจ' : 'ตรวจครบแล้ว','queue','amber',
       queue.length ? button('ตรวจร่างถัดไป','review','btn secondary','',queue[0].id) : '')}</div>
@@ -9724,6 +9819,23 @@ async function execute(action,target) {
       target?.scrollIntoView({block:'start',behavior:'instant'});
       return;
     }
+    case 'jump-to-skills': {
+      const heading = document.querySelector('#skill-heading');
+      if (!heading) return;
+      heading.focus({preventScroll:true});
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      heading.scrollIntoView({block:'start',behavior:reduceMotion ? 'instant' : 'smooth'});
+      return;
+    }
+    case 'clear-skill-filters': {
+      const clo = document.querySelector('#skill-clo');
+      const level = document.querySelector('#skill-filter');
+      clo.value = level.value = '';
+      skillFilters = {};
+      renderSkillResults();
+      clo.focus();
+      return;
+    }
     case 'clear-learners': {
       const search = document.querySelector('#learner-search');
       search.value = '';
@@ -9803,10 +9915,14 @@ function updateAttempts() {
 function updateSkillPanel(target) {
   const field = target.id === 'skill-clo' ? 'clo' : target.id === 'skill-filter' ? 'skillLevel' : null;
   if (!field) return;
+  skillFilters[field] = target.value;
+  renderSkillResults();
+}
+
+function renderSkillResults() {
   const context = route.page === 'mastery' ? 'student' : route.page === 'analytics' ? 'cohort' : 'learner';
   const ids = context === 'cohort' ? state.students.map(student => student.id)
     : [context === 'student' ? DEMO_STUDENT : route.id];
-  skillFilters[field] = target.value;
   document.querySelector('#skill-results').innerHTML = skillPanelResults(state,ids,context,skillFilters);
   document.querySelector('#skill-update').textContent = 'แสดงผล ' + (skillFilters.clo || 'ทุก CLO') + ' ' +
     (validSkill(skillFilters.skillLevel) ? 'ระดับ ' + skillFilters.skillLevel : skillFilters.skillLevel ? 'ยังไม่จัดระดับ' : 'ทุกระดับ');
@@ -9922,7 +10038,7 @@ document.addEventListener('submit', async event => {
 
 document.addEventListener('focusin', event => {
   const main = event.target.closest('#main');
-  if (!main || main === event.target || event.target.closest('[data-feedback], [data-first-missed]')
+  if (!main || main === event.target || event.target.closest('[data-feedback], [data-first-missed], #skill-heading')
     || !window.matchMedia?.('(max-width: 850px)').matches) return;
   const target = event.target.closest('.choice') ?? event.target;
   const bar = document.querySelector('.navigation');

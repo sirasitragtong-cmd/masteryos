@@ -764,3 +764,24 @@ textarea { width: 100%; resize: vertical; }
   .repeat-summary dl { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .repeat-summary dl > :last-child { grid-column: 1 / -1; }
 }
+
+.overview-shortcuts { display: flex; flex-wrap: wrap; gap: .55rem; }
+.plan-step-short { display: none; }
+#skill-heading { scroll-margin-block-start: 1.25rem; }
+.learner-skill-shortcut { margin-block-start: .6rem; }
+.skill-filters { align-items: end; }
+.skill-empty { margin: .55rem 0; }
+.plan-viewing { margin-block: .65rem; }
+.plan-advice-pending:not(:empty) {
+  margin-block: .6rem; padding: .55rem .7rem; border-radius: .65rem;
+  background: var(--amber-soft, #fff4d8); color: #674718;
+}
+.plan-advice-controls { min-inline-size: 0; border: 0; padding: 0; margin: .45rem 0 0; }
+.plan-advice-controls:disabled .btn { opacity: .55; }
+.plan-metric details { margin-block-start: .45rem; }
+.plan-metric summary { cursor: pointer; min-height: 44px; display: list-item; align-content: center; }
+
+@media (max-width: 720px) {
+  .plan-step-full { display: none; }
+  .plan-step-short { display: inline; }
+}
