@@ -1,6 +1,6 @@
 (() => {
 "use strict";
-const module2 = (() => {
+const module3 = (() => {
 
 const COURSE_CODE = 'PHARM 201';
 const COURSE = 'พื้นฐานเภสัชบำบัด';
@@ -33,7 +33,7 @@ const SIM_AI = 'Predefined simulated AI';
 
 return { COURSE_CODE, COURSE, DEMO_STUDENT, PRACTICE_SIZE, STORAGE_KEY, CLOS, THRESHOLDS, STUDENTS, studentName, SIMULATION_NOTICE, SIM_AI };
 })();
-const module3 = (() => {
+const module5 = (() => {
 
 const QUESTION_SKILLS = [
   {id:'1',name:'เข้าใจหลักการ',description:'อธิบายหรือตีความแนวคิด',tone:'teal'},
@@ -96,9 +96,9 @@ const templateSkill = index => proposed('2',simulated[index]);
 
 return { QUESTION_SKILLS, UNCLASSIFIED_SKILL, validSkill, skillOf, skillInfo, skillLabel, matchesQuestionScope, starterSkill, templateSkill };
 })();
-const module5 = (() => {
-const { CLOS, PRACTICE_SIZE, THRESHOLDS } = module2;
-const { matchesQuestionScope, validSkill } = module3;
+const module4 = (() => {
+const { CLOS, PRACTICE_SIZE, THRESHOLDS } = module3;
+const { matchesQuestionScope, validSkill } = module5;
 
 
 
@@ -185,15 +185,17 @@ function level(percent) {
 }
 
 function practiceItems(state, studentId, options = {}) {
-  const { mode = 'daily', clo, questionId } = options;
-  if (mode === 'retry' && (!questionId || !state.attempts.some(item => item.studentId === studentId && item.questionId === questionId))) return [];
+  const { mode = 'daily', clo, questionId, revisionId } = options;
+  const sameRef = item => item.questionId === questionId && (!revisionId || item.revisionId === revisionId);
+  if (mode === 'retry' && (!questionId || (!state.attempts.some(item => item.studentId === studentId && sameRef(item)) &&
+    !(studentId === 'S01' && revisionId && state.savedQuestions?.some(sameRef))))) return [];
   const focus = clo ?? recommend(state, studentId).id;
   const latest = latestAttempts(state, [studentId]);
   const eligible = state.questions.flatMap(question => {
     const revision = activeRevision(question);
     if (!matchesQuestionScope(revision,options)) return [];
     if ((mode === 'level' || mode === 'retry') && revision.status !== 'approved') return [];
-    if (mode === 'retry' && question.id !== questionId) return [];
+    if (mode === 'retry' && (question.id !== questionId || (revisionId && revision.id !== revisionId))) return [];
     const attempt = latest.get(studentId + '/' + question.id);
     if (mode === 'review' && !attempt) return [];
     return [{ questionId: question.id, revisionId: revision.id, revision, attempt }];
@@ -355,1907 +357,9 @@ function reviewQuestion(state, questionId, decision, note = '', now = new Date()
 }
 
 
-return { activeRevision, pendingRevision, findRevision, pendingQuestions, currentSession, learnerHistory, mastery, recommend, rankedGaps, level, practiceItems, startSession, selectAnswer, sessionStats, submitAnswer, advanceSession, skipQuestion, validateQuestion, saveQuestion, reviewQuestion };
-})();
-const module4 = (() => {
-const { activeRevision, mastery } = module5;
-const { matchesQuestionScope, QUESTION_SKILLS, skillOf, UNCLASSIFIED_SKILL } = module3;
-
-
-
-const CHANGE_GROUPS = [
-  {id:'incorrect-correct',label:'ไม่ถูก → ถูก',tone:'teal'},
-  {id:'correct-correct',label:'ถูก → ถูก',tone:'blue'},
-  {id:'incorrect-incorrect',label:'ไม่ถูก → ยังไม่ถูก',tone:'neutral'},
-  {id:'correct-incorrect',label:'ถูก → ไม่ถูก',tone:'amber'}
-];
-
-function eligibleQuestions(state,filters) {
-  return state.questions.filter(question => {
-    const revision = activeRevision(question);
-    return revision?.status === 'approved' && matchesQuestionScope(revision,filters);
-  });
-}
-
-function masteryBySkill(state,studentIds,filters = {}) {
-  const eligible = eligibleQuestions(state,filters);
-  return [...QUESTION_SKILLS,UNCLASSIFIED_SKILL].flatMap(skill => {
-    if (filters.skillLevel && filters.skillLevel !== skill.id) return [];
-    const questions = eligible.filter(item => skillOf(activeRevision(item)) === skill.id);
-    if (skill.id === UNCLASSIFIED_SKILL.id && !questions.length && !filters.skillLevel) return [];
-    const {correct,assessed,available,percent} = mastery({...state,questions},studentIds);
-    return [{...skill,correct,assessed,available,mastery:percent,coverage:available ? assessed / available * 100 : null}];
-  });
-}
-
-function repeatProgress(state,studentIds,filters = {}) {
-  const ids = new Set(studentIds);
-  const current = new Map(eligibleQuestions(state,filters).map(question => [question.id,activeRevision(question)]));
-  const pairs = new Map();
-  for (const attempt of state.attempts) {
-    if (attempt.dataOrigin !== 'DEMO_INTERACTION' || !ids.has(attempt.studentId)
-      || current.get(attempt.questionId)?.id !== attempt.revisionId) continue;
-    const key = JSON.stringify([attempt.studentId,attempt.questionId,attempt.revisionId]);
-    const pair = pairs.get(key);
-    if (!pair) pairs.set(key,{first:attempt,last:attempt,count:1});
-    else {
-      if (attempt.order < pair.first.order) pair.first = attempt;
-      if (attempt.order > pair.last.order) pair.last = attempt;
-      pair.count++;
-    }
-  }
-  const cases = [];
-  for (const {first,last,count} of pairs.values()) {
-    if (count < 2) continue;
-    const revision = current.get(first.questionId);
-    const result = correct => correct ? 'correct' : 'incorrect';
-    cases.push({
-      studentId:first.studentId,questionId:first.questionId,revisionId:revision.id,
-      clo:revision.clo,skillLevel:skillOf(revision),title:revision.title,
-      firstCorrect:first.correct,lastCorrect:last.correct,lastOrder:last.order,
-      transition:result(first.correct) + '-' + result(last.correct)
-    });
-  }
-  cases.sort((a,b) => b.lastOrder - a.lastOrder);
-  const firstCorrect = cases.filter(item => item.firstCorrect).length;
-  const latestCorrect = cases.filter(item => item.lastCorrect).length;
-  const difference = latestCorrect - firstCorrect;
-  return {
-    count:cases.length,firstCorrect,latestCorrect,difference,percentagePoints:cases.length >= 3 ? difference / cases.length * 100 : null,
-    groups:CHANGE_GROUPS.map(group => ({...group,items:cases.filter(item => item.transition === group.id)}))
-  };
-}
-
-function suggestedRetry(state,studentId,filters = {}) {
-  const eligible = new Map(eligibleQuestions(state,filters).map(question => [question.id,question.activeRevisionId]));
-  let recent;
-  for (const attempt of state.attempts) {
-    if (attempt.studentId !== studentId || eligible.get(attempt.questionId) !== attempt.revisionId) continue;
-    const interacted = attempt.dataOrigin === 'DEMO_INTERACTION';
-    const previousInteraction = recent?.dataOrigin === 'DEMO_INTERACTION';
-    if (!recent || (interacted && !previousInteraction) ||
-      (interacted === previousInteraction && attempt.order > recent.order)) recent = attempt;
-  }
-  return recent?.questionId ?? null;
-}
-
-return { CHANGE_GROUPS, masteryBySkill, repeatProgress, suggestedRetry };
+return { activeRevision, pendingRevision, findRevision, pendingQuestions, currentSession, latestAttempts, learnerHistory, mastery, recommend, rankedGaps, level, practiceItems, startSession, selectAnswer, sessionStats, submitAnswer, advanceSession, skipQuestion, validateQuestion, saveQuestion, reviewQuestion };
 })();
 const module6 = (() => {
-const { CLOS, COURSE, DEMO_STUDENT } = module2;
-const { level } = module5;
-
-
-
-const glyphs = {
-  leafbook: '<path d="M12 20c-2.7-2-5.5-2.5-10-2V7c4.5-.5 7.3.4 10 3 2.7-2.6 5.5-3.5 10-3v11c-4.5-.5-7.3 0-10 2Zm0-10v10"/><path d="M13 8c0-4 2.3-6 7-6-1 3.5-3.5 5.7-7 6Z" fill="currentColor" stroke="none"/>' ,
-  cap: '<path d="m2 9 10-5 10 5-10 5L2 9Zm4 2v5c3.3 3 8.7 3 12 0v-5m4-2v6"/>',
-  dashboard: '<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/>',
-  route: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H16a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h7.5"/>',
-  practice: '<path d="M12.5 2 4 13h7l-.5 9L20 11h-7l-.5-9Z"/>',
-  mastery: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
-  chart: '<path d="M3 3v18h18M8 16v-3m5 3V8m5 8V5"/>',
-  book: '<path d="M12 5v15m0-15a8 8 0 0 0-8-1v14a8 8 0 0 1 8 2m0-15a8 8 0 0 1 8-1v14a8 8 0 0 0-8 2"/>',
-  queue: '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2m-6 5h6m-6 5h6"/>',
-  arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
-  chevron: '<path d="m9 18 6-6-6-6"/>',
-  down: '<path d="m6 9 6 6 6-6"/>',
-  check: '<path d="m5 12 4 4L19 6"/>',
-  close: '<path d="m6 6 12 12M18 6 6 18"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  user: '<circle cx="12" cy="8" r="3.4"/><path d="M5 20v-2a7 5 0 0 1 14 0v2"/>',
-  users: '<circle cx="9" cy="8" r="3.1"/><path d="M3 20v-2a6 4 0 0 1 12 0v2m1-15a3 3 0 0 1 0 6m1 3a4 4 0 0 1 4 4v2"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  download: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>',
-  reset: '<path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6"/>',
-  search: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/>',
-  sparkle: '<path d="M12 3c0 6-3 9-9 9 6 0 9 3 9 9 0-6 3-9 9-9-6 0-9-3-9-9Z"/>',
-  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
-  edit: '<path d="m4 16 11-11 4 4L8 20H4v-4Zm9-9 4 4"/>',
-  file: '<path d="M6 3h8l4 4v14H6V3Zm8 0v5h4m-9 4h6m-6 4h6"/>'
-};
-const icon = (name, size = 20) => '<svg aria-hidden="true" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' + glyphs[name] + '</svg>';
-
-const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-const letter = index => String.fromCharCode(65 + index);
-
-const pct = (value, empty = 'ยังไม่ประเมิน') => value === null ? empty : value.toFixed(1) + '%';
-const number = value => Number(value).toLocaleString('th-TH');
-const thaiDates = new Intl.DateTimeFormat('th-TH', {
-  day:'numeric', month:'short', year:'numeric', timeZone:'Asia/Bangkok'
-});
-const formatDate = value => Number.isFinite(Date.parse(value)) ? thaiDates.format(new Date(value)) : 'ไม่ระบุวันที่';
-const findClo = id => CLOS.find(clo => clo.id === id);
-const badge = (text, tone = 'neutral') => '<span class="badge ' + tone + '">' + esc(text) + '</span>';
-const cloChip = id => badge(id,findClo(id)?.color ?? 'neutral');
-const masteryBadge = value => {
-  const status = level(value);
-  return badge(status.name,status.tone);
-};
-const demoStudent = state => state.students.find(item => item.id === DEMO_STUDENT);
-const subjectArt = (name,classes = '') => '<span aria-hidden="true" class="subject-art art-' + esc(name) + ' ' + esc(classes) + '"></span>';
-
-const MENUS = {
-  student: [['dashboard','หน้าแรก','dashboard'],['journey','เส้นทางการเรียนรู้','route','เส้นทาง'],['practice','ฝึกทำโจทย์','practice','ฝึกโจทย์'],['mastery','ผลการเรียน','mastery']],
-  faculty: [['overview','ภาพรวม','dashboard'],['analytics','วิเคราะห์ราย CLO','chart','ราย CLO'],['bank','คลังข้อสอบ','book','คลังข้อสอบ'],['queue','ตรวจข้อสอบ','queue']]
-};
-const roleLabel = { student:'นักศึกษา', faculty:'อาจารย์' };
-
-function analysisNav(page) {
-  return '<nav class="analysis-nav" aria-label="มุมมองการวิเคราะห์">' +
-    [['analytics','ราย CLO','chart'],['learners','รายบุคคล','users']].map(([slug,label,glyph]) =>
-      '<a href="#faculty/' + slug + '"' + (slug === page ? ' aria-current="page"' : '') + '>' +
-      icon(glyph,18) + esc(label) + '</a>').join('') + '</nav>';
-}
-
-const routeLink = (role,page,label,classes = 'btn secondary',end = '') =>
-  '<a class="' + classes + '" href="#' + role + '/' + page + '">' + esc(label) + (end ? icon(end,17) : '') + '</a>';
-const button = (label,action,classes = 'btn primary',glyph = '',id = '') =>
-  '<button type="button" class="' + classes + '" data-action="' + action + '"' + (id ? ' data-id="' + esc(id) + '"' : '') + '>' +
-  (glyph ? icon(glyph,17) : '') + esc(label) + '</button>';
-
-function shell(role,page,content,pending,warning,recoveryAction = '',mode = 'ready') {
-  const storageNote = mode === 'ready' ? 'ผลฝึกเก็บในเบราว์เซอร์นี้เท่านั้น' : 'ผลฝึกรอบนี้อยู่ชั่วคราวในแท็บนี้';
-  const menu = MENUS[role];
-  const nav = menu.map(([slug,label,glyph,short]) =>
-    '<a class="nav-link" href="#' + role + '/' + slug + '"' + (page === slug ? ' aria-current="page"' :
-      role === 'faculty' && ((page === 'learners' && slug === 'analytics') || (page === 'plan' && slug === 'overview')) ? ' aria-current="location"' : '') +
-    '>' + icon(glyph,19) + '<span class="nav-full">' + esc(label) + '</span> <span class="nav-short">' +
-    esc(short ?? label) + '</span>' + (slug === 'queue' && pending ? ' <span class="nav-count">' + pending + '</span> <span class="sr-only">รายการรอตรวจ</span>' : '') +
-    '</a>').join('');
-  const switches = Object.entries(roleLabel).map(([value,label]) =>
-    '<a href="#' + value + '/' + MENUS[value][0][0] + '"' + (value === role ? ' aria-current="true"' : '') + '>' + esc(label) + '</a>').join('');
-  return '<header class="topbar"><div class="top-inner container"><div class="identity"><a class="wordmark" href="#' + role + '/' + menu[0][0] +
-    '"><span class="brand-symbol">' + icon('leafbook',26) + '</span><span>MasteryOS</span></a><span class="demo-label"><span aria-hidden="true"></span>ข้อมูลจำลอง</span></div>' +
-    '<nav class="navigation" aria-label="เมนู' + roleLabel[role] + '">' + nav + '</nav><nav class="role-switch" aria-label="สลับบทบาท">' + switches +
-    '</nav></div></header><main id="main" tabindex="-1" class="main page-' + page + '">' +
-    (warning ? '<div class="container"><div class="notice warning" role="status">' + icon('info',18) + '<span>' + esc(warning) + '</span>' + recoveryAction + '</div></div>' : '') +
-    content + '</main><footer class="site-footer container"><span>MasteryOS · AMEE</span><span>ข้อมูลจำลอง · ' + storageNote + '</span></footer>';
-}
-
-const heading = (title,description = '',actions = '') =>
-  '<div class="page-heading"><div><h1>' + esc(title) + '</h1>' + (description ? '<p>' + esc(description) + '</p>' : '') +
-  '</div>' + (actions ? '<div class="actions">' + actions + '</div>' : '') + '</div>';
-const cardHead = (title,description = '',end = '') =>
-  '<div class="card-head"><div><h2>' + esc(title) + '</h2>' + (description ? '<p>' + esc(description) + '</p>' : '') + '</div>' + end + '</div>';
-const empty = (title,description,action = '') =>
-  '<div class="empty"><span class="tile neutral">' + icon('file',22) + '</span><h3>' + esc(title) + '</h3><p>' + esc(description) + '</p>' + action + '</div>';
-
-return { icon, esc, letter, pct, number, formatDate, findClo, badge, cloChip, masteryBadge, demoStudent, subjectArt, MENUS, analysisNav, routeLink, button, shell, heading, cardHead, empty };
-})();
-const module1 = (() => {
-const { CLOS, DEMO_STUDENT } = module2;
-const { QUESTION_SKILLS, UNCLASSIFIED_SKILL, skillInfo, skillLabel, skillOf } = module3;
-const { masteryBySkill, repeatProgress, suggestedRetry } = module4;
-const { badge, button, cloChip, esc, pct } = module6;
-
-
-
-
-
-const skillShortcut = () => button('ดูระดับและการฝึกซ้ำ','jump-to-skills','btn secondary','down');
-
-const skillTag = revision => badge(skillLabel(skillOf(revision)),skillInfo(skillOf(revision)).tone);
-
-function skillOptions(selected,{empty = 'เลือกระดับโจทย์',unclassified = false} = {}) {
-  const options = unclassified ? [...QUESTION_SKILLS,UNCLASSIFIED_SKILL] : QUESTION_SKILLS;
-  return `<option value="">${esc(empty)}</option>${options.map(skill =>
-    `<option value="${skill.id}"${skill.id === selected ? ' selected' : ''}>${esc(skillLabel(skill.id))}</option>`).join('')}`;
-}
-
-function skillRows(rows,unit) {
-  return `<ul class="skill-metrics">${rows.map(row => `<li>
-    <h3><span class="badge ${row.tone}">${esc(skillLabel(row.id))}</span></h3>
-    ${!row.available ? '<p class="muted">ยังไม่มีข้อสอบที่อนุมัติระดับนี้</p>' : `<dl><div><dt>คะแนนความเข้าใจ</dt><dd><strong>${pct(row.mastery)}</strong><small>ถูกล่าสุด ${row.correct}/${row.assessed} ${unit}</small></dd></div>
-    <div><dt>ความครอบคลุม</dt><dd><strong>${pct(row.coverage,'ไม่มีข้อสอบ')}</strong><small>ประเมิน ${row.assessed}/${row.available} ${unit}</small></dd></div></dl>`}
-  </li>`).join('')}</ul>`;
-}
-
-function changes(state,ids,context,filters,candidate,assessed) {
-  const report = repeatProgress(state,ids,filters);
-  if (!report.count) {
-    let hint;
-    if (context === 'student') {
-      hint = candidate ? 'ลองใน 1 นาที · กดฝึกซ้ำหนึ่งข้อด้านบน ส่งคำตอบ แล้วกดฝึกข้อนี้อีกครั้ง'
-        : 'เริ่มจากฝึกตามตัวกรอง แล้วกดฝึกข้อนี้อีกครั้งจากผลชุด';
-    } else if (context === 'cohort') {
-      hint = assessed ? 'คู่เปรียบเทียบปรากฏเมื่อผู้เรียนคนเดิมส่งข้อเดิมในฉบับปัจจุบันอย่างน้อยสองครั้ง'
-        : 'ให้ผู้เรียนเริ่มฝึกตามตัวกรองก่อน แล้วฝึกข้อเดิมอีกครั้งเพื่อเก็บคู่เปรียบเทียบ';
-    } else if (ids[0] === DEMO_STUDENT) {
-      hint = candidate ? 'สลับเป็นนักศึกษา เปิดผลการเรียน แล้วใช้ทางลัดฝึกซ้ำหนึ่งข้อ'
-        : 'สลับเป็นนักศึกษา เปิดผลการเรียน แล้วฝึกตามตัวกรองก่อนลองข้อเดิมจากผลชุด';
-    } else {
-      hint = 'ผู้เรียนคนนี้เป็นข้อมูลตัวอย่าง การฝึกในเดโมใช้โปรไฟล์ S01';
-    }
-    return `<div class="repeat-empty"><strong>ยังไม่มีข้อมูลเปรียบเทียบ</strong><p>${hint}</p></div>`;
-  }
-  const delta = report.difference;
-  const sign = delta > 0 ? '+' : '';
-  const unit = context === 'cohort' ? 'คู่ผู้เรียน–ข้อสอบ' : 'ข้อ';
-  const change = report.percentagePoints === null
-    ? (delta > 0 ? 'ถูกเพิ่มขึ้น ' + delta + ' ' + unit : delta < 0 ? 'ถูกน้อยลง ' + Math.abs(delta) + ' ' + unit : 'จำนวนข้อที่ตอบถูกเท่าเดิม')
-    : sign + report.percentagePoints.toFixed(1) + ' จุดเปอร์เซ็นต์';
-  return `<div class="repeat-summary"><dl>
-    <div><dt>ถูกครั้งแรก</dt><dd>${report.firstCorrect}/${report.count}</dd></div>
-    <div><dt>ถูกครั้งล่าสุด</dt><dd>${report.latestCorrect}/${report.count}</dd></div>
-    <div><dt>ผลต่างใน ${report.count} ${unit}ที่เทียบได้</dt><dd>${change}</dd></div></dl>
-    <p class="muted">${report.count < 3 ? 'แสดงการเปลี่ยนแปลงรายข้อ ข้อมูลยังน้อยสำหรับดูแนวโน้ม' : 'ใช้เพื่อทบทวนข้อที่ฝึกซ้ำในเดโม ผลนี้ไม่ใช้สรุปผลสัมฤทธิ์'}</p></div>
-    <div class="repeat-groups">${report.groups.map(group => group.items.length
-      ? `<details${report.count < 3 ? ' open' : ''}><summary>${badge(group.label,group.tone)} <strong>${group.items.length} ${unit}</strong></summary>
-      <ul>${group.items.map(item => `<li><span>${context === 'cohort' ? esc(item.studentId) + ' · ' : ''}<strong>${esc(item.questionId)}</strong> ${esc(item.title)}</span>
-        <span class="question-meta">${cloChip(item.clo)}${badge(skillLabel(item.skillLevel),skillInfo(item.skillLevel).tone)}</span></li>`).join('')}</ul></details>`
-      : `<div class="repeat-zero">${badge(group.label,group.tone)} <span>0</span></div>`).join('')}</div>`;
-}
-
-function skillPanelResults(state,ids,context,filters) {
-  const isStudent = context === 'student';
-  const unit = context === 'cohort' ? 'คู่ผู้เรียน–ข้อสอบ' : 'ข้อ';
-  const rows = masteryBySkill(state,ids,filters);
-  const count = rows.reduce((total,row) => total + row.available,0);
-  const candidate = context !== 'cohort' && ids[0] === DEMO_STUDENT && count > 0 && suggestedRetry(state,ids[0],filters);
-  const assessed = rows.reduce((total,row) => total + row.assessed,0);
-  return `<section aria-labelledby="skill-score-heading"><h3 id="skill-score-heading">ผลแยกตามระดับโจทย์</h3>
-    ${count ? skillRows(rows,unit) : '<p class="notice skill-empty">ยังไม่มีข้อสอบที่อนุมัติสำหรับตัวกรองนี้ ลองเลือกทุกระดับหรือเปลี่ยน CLO</p>'}
-    ${isStudent ? `<div class="actions skill-actions"><button type="submit" class="btn primary" form="skill-filter-form"${count ? '' : ' disabled'}>ฝึกตามตัวกรอง</button>
-      ${count ? `<span class="muted">พร้อมฝึก ${count} ข้อ · ชุดละไม่เกิน 5 ข้อ</span>` : ''}</div>` : ''}</section>
-    ${count ? `<section class="repeat-section" aria-labelledby="repeat-heading">
-      <div class="card-head"><div><h3 id="repeat-heading">การเปลี่ยนแปลงจากการฝึกซ้ำ</h3><p>เทียบครั้งแรกกับครั้งล่าสุดที่ส่งเองในข้อฉบับเดียวกัน โดยไม่นับข้อมูลตั้งต้น</p></div>
-      ${isStudent && candidate ? button('ฝึกซ้ำหนึ่งข้อ · ' + candidate,'retry-question','btn secondary','',candidate) : ''}</div>
-      ${changes(state,ids,context,filters,candidate,assessed)}
-    </section>` : ''}`;
-}
-
-function skillPanel(state,ids,context,filters = {}) {
-  return `<section class="card skill-panel" aria-labelledby="skill-heading">
-    <div class="card-head"><div><h2 id="skill-heading" tabindex="-1">ระดับโจทย์และพัฒนาการ</h2><p>ดูทักษะที่ข้อสอบประเมิน และดูผลจากคำตอบที่ส่งซ้ำแยกกัน</p></div></div>
-    <details class="skill-guide"><summary>อ่านระดับโจทย์และคะแนนอย่างไร</summary>
-      <p>ระดับเป็นกรอบสาธิตสำหรับทักษะที่โจทย์ประเมิน แต่ละ CLO มีได้ทุกระดับ ระดับโจทย์แยกจากคะแนนของผู้เรียน และไม่ได้วัดความยากของข้อสอบ</p>
-      <ul>${QUESTION_SKILLS.map(skill => `<li><strong>${esc(skillLabel(skill.id))}</strong> · ${esc(skill.description)}</li>`).join('')}</ul>
-      <p>คะแนนและความครอบคลุมใช้คำตอบล่าสุดรวมข้อมูลตัวอย่าง ข้อที่ยังไม่จัดระดับยังนับในคะแนนรวม ส่วนการฝึกซ้ำเทียบคำตอบที่ส่งเองอย่างน้อยสองครั้งในข้อสอบฉบับปัจจุบัน ผลนี้ใช้ทบทวนการฝึกและยังไม่ยืนยันสมรรถนะถาวร</p>
-    </details>
-    <form id="skill-filter-form" class="skill-filters" data-form="skill-practice">
-      <label class="field">ผลลัพธ์การเรียนรู้<select id="skill-clo" name="clo"><option value="">ทุก CLO</option>
-      ${CLOS.map(clo => `<option value="${clo.id}"${filters.clo === clo.id ? ' selected' : ''}>${esc(clo.id + ' · ' + clo.name)}</option>`).join('')}</select></label>
-      <label class="field">ระดับของโจทย์<select id="skill-filter" name="skillLevel">${skillOptions(filters.skillLevel,{empty:'ทุกระดับ',unclassified:true})}</select></label>
-      ${button('ล้างตัวกรอง','clear-skill-filters','btn quiet')}
-      <p class="form-error" data-error role="alert" tabindex="-1"></p>
-    </form>
-    <p id="skill-update" class="sr-only" role="status" aria-atomic="true"></p>
-    <div id="skill-results">${skillPanelResults(state,ids,context,filters)}</div>
-  </section>`;
-}
-
-return { skillShortcut, skillTag, skillOptions, skillPanelResults, skillPanel };
-})();
-const module7 = (() => {
-const { CLOS } = module2;
-const { findRevision, mastery } = module5;
-const { skillOf } = module3;
-
-
-
-
-const VERSION = 'latest-active-revision-v1';
-const columns = [
-  'row_type', 'snapshot_id', 'calculation_version', 'student_id', 'clo', 'question_id', 'revision_id',
-  'correct_option', 'status', 'active_revision', 'attempt_id', 'submission_seq', 'answer_option',
-  'attempt_correct', 'data_origin', 'total_attempts', 'unique_questions_answered', 'assessed_count',
-  'correct_count', 'eligible_count', 'mastery_pct', 'coverage_pct', 'gap_pct', 'assessment_status', 'question_skill_level'
-];
-const percent = value => value === null ? '' : value.toFixed(1);
-const option = index => String.fromCharCode(65 + index);
-const csvCell = value => '"' + String(value ?? '').replace(/"/g, '""') + '"';
-
-function exportCsv(state, snapshot = globalThis.crypto?.randomUUID?.() ?? 'demo-' + Date.now() + '-' + Math.random().toString(36).slice(2)) {
-  const lines = [columns.map(csvCell).join(',')];
-  const add = (row_type, values) => {
-    const row = { row_type, snapshot_id: snapshot, calculation_version: VERSION, ...values };
-    lines.push(columns.map(key => csvCell(row[key])).join(','));
-  };
-  const active = new Set(state.questions.map(question => question.activeRevisionId));
-  const attempts = state.attempts.map(item => {
-    const revision = findRevision(state,item);
-    return {...item,clo:revision?.clo,skillLevel:skillOf(revision).toUpperCase()};
-  });
-  for (const student of state.students) add('LEARNER', { student_id: student.id, data_origin:'SEED' });
-  for (const question of state.questions) {
-    for (const revision of question.revisions) add('QUESTION_REVISION', {
-      clo: revision.clo, question_id: question.id, revision_id: revision.id,
-      correct_option: option(revision.answer), status: revision.status.toUpperCase(),
-      active_revision: active.has(revision.id), data_origin: revision.dataOrigin ?? 'DEMO_INTERACTION',
-      question_skill_level:skillOf(revision).toUpperCase()
-    });
-  }
-  for (const attempt of attempts) add('ATTEMPT', {
-    student_id: attempt.studentId, clo: attempt.clo, question_id: attempt.questionId, revision_id: attempt.revisionId,
-    active_revision: active.has(attempt.revisionId), attempt_id: attempt.id, submission_seq: attempt.order,
-    answer_option: option(attempt.answer), attempt_correct: attempt.correct, data_origin: attempt.dataOrigin ?? 'DEMO_INTERACTION',
-    question_skill_level:attempt.skillLevel
-  });
-  function addSummary(type, ids, student_id) {
-    const report = mastery(state, ids);
-    const relevant = attempts.filter(item => ids.includes(item.studentId));
-    for (const [clo, result] of [['OVERALL', report], ...CLOS.map((item, index) => [item.id, report.byClo[index]])]) {
-      const history = clo === 'OVERALL' ? relevant : relevant.filter(item => item.clo === clo);
-      add(type, {
-        student_id, clo, total_attempts: history.length,
-        unique_questions_answered: new Set(history.map(item => item.studentId + '/' + item.questionId)).size,
-        correct_count: result.correct, assessed_count: result.assessed, eligible_count: result.available,
-        mastery_pct: percent(result.percent), coverage_pct: percent(result.assessed && result.available ? result.assessed / result.available * 100 : null),
-        gap_pct: percent(result.assessed ? (result.assessed - result.correct) / result.assessed * 100 : null),
-        assessment_status: result.assessed ? 'ASSESSED' : 'NOT_ASSESSED'
-      });
-    }
-  }
-  for (const student of state.students) addSummary('STUDENT_SUMMARY',[student.id],student.id);
-  addSummary('COHORT_SUMMARY',state.students.map(item => item.id));
-  return '\ufeff' + lines.join('\r\n') + '\r\n';
-}
-
-return { exportCsv };
-})();
-const module11 = (() => {
-
-// Fictional compounds, profiles, markers and decision rules.
-const reasoning = [
-  ['แยกลักษณะอาการเวียนศีรษะ',
-    'ผู้ใช้ SIM-A เล่าว่าเวียนศีรษะในช่วงบ่าย แบบฝึกหัดนี้แยกอาการเวียนศีรษะขณะลุกยืนออกจากอาการบ้านหมุนขณะอยู่นิ่ง คำถามใดช่วยแยกอาการสองแบบนี้ได้ดีที่สุด?',
-    ['SIM-A ช่วยให้อาการเดิมดีขึ้นไหม?', 'เวียนศีรษะตอนลุกยืน หรือรู้สึกเหมือนสิ่งรอบตัวหมุนตอนที่อยู่นิ่ง?', 'ใช้บริการร้านยานี้มานานแค่ไหน?', 'สะดวกคุยเรื่องยาผ่านข้อความมากกว่าไหม?', 'มารับ SIM-A ตอนกี่โมง?'], 1,
-    'คำถามนี้ช่วยแยกอาการที่เกิดขณะเปลี่ยนท่าทางออกจากความรู้สึกว่าสิ่งรอบตัวหมุนขณะอยู่นิ่ง ตามลักษณะอาการสองแบบที่โจทย์กำหนด'],
-  ['ตรวจสอบประวัติการใช้ยา',
-    'รายการยาระบุว่ายังใช้ SIM-C แต่ผู้รับบริการเล่าว่าเปลี่ยนไปใช้ SIM-D ตั้งแต่สัปดาห์ก่อน กติกาให้บันทึกสิ่งที่ผู้รับบริการรายงานว่าใช้และระบุข้อมูลที่ไม่ตรงกัน เภสัชกรควรบันทึกอย่างไร?',
-    ['บันทึกว่าผู้รับบริการรายงานว่าใช้ SIM-D และระบุว่า SIM-C เป็นข้อมูลที่ต้องตรวจสอบ', 'บันทึกว่า SIM-C เป็นยาตัวเดียวที่ใช้อยู่', 'ยืนยันว่าใช้ทั้งสองตัวอยู่', 'บันทึกว่าหยุด SIM-D เพราะไม่มีในรายการยา', 'ยังไม่บันทึกทั้งสองตัวจนกว่ารายการยาจะได้รับการอัปเดต'], 0,
-    'ควรบันทึกยาที่ผู้รับบริการรายงานว่าใช้อยู่ และระบุว่ารายการยาเดิมมีข้อมูลไม่ตรงกันเพื่อให้ตรวจสอบต่อ'],
-  ['เรียงเวลาเริ่มใช้และเกิดอาการ',
-    'โจทย์จำลองถามว่าอาการใหม่เกิดหลังใช้ SIM-E ครั้งแรกหรือไม่ ผู้รับบริการได้รับ SIM-E วันจันทร์ เริ่มใช้วันพุธ และเริ่มมีอาการวันอังคาร ลำดับเวลานี้บอกอะไร?',
-    ['อาการเกิดหลังใช้ครั้งแรกหนึ่งวัน', 'การได้รับ SIM-E วันจันทร์ยืนยันว่าเริ่มใช้ยาแล้ว', 'อาการเกิดพร้อมการใช้ครั้งแรก', 'อาการเกิดก่อนใช้ครั้งแรก', 'ลำดับเวลายืนยันว่า SIM-E เป็นสาเหตุของอาการ'], 3,
-    'ผู้รับบริการเริ่มใช้ SIM-E วันพุธ แต่อาการเริ่มวันอังคาร จึงเกิดก่อนใช้ครั้งแรกหนึ่งวัน'],
-  ['ประเมินอาการที่สงสัยว่าเกิดจากยา',
-    'ผู้รับบริการยังใช้ SIM-A เหมือนเดิมและเริ่ม SIM-B สามวันก่อนมาประเมิน อาการเกิดหลังใช้ SIM-B ครั้งแรกหนึ่งวันและตรงกับลักษณะอาการที่ระบุไว้ในแบบจำลอง กติกาให้ใช้ลำดับเวลาเป็นเบาะแส ข้อใดสรุปได้จากข้อมูลนี้?',
-    ['ยืนยันได้ว่า SIM-B เป็นสาเหตุ', 'น่าสงสัย SIM-A มากกว่าเพราะใช้มานานกว่า', 'สงสัย SIM-B ได้ แต่ยังยืนยันสาเหตุไม่ได้', 'เมื่ออาการตรงกับที่ระบุไว้ ลำดับเวลาก็ไม่สำคัญ', 'ตัด SIM-B ออกได้เพราะอาการไม่ได้เกิดขึ้นทันที'], 2,
-    'ทั้งช่วงเวลาที่เกิดอาการและลักษณะอาการทำให้น่าสงสัย SIM-B แต่ยังต้องพิจารณาคำอธิบายอื่น'],
-  ['สังเกตปฏิกิริยาระหว่างยา',
-    'แบบจำลองระบุปฏิกิริยาไว้หนึ่งอย่าง คือเมื่อใช้ SIM-F ร่วมกับ SIM-G ตัวชี้วัด H อาจสูงขึ้น ผู้รับบริการรายงานว่าใช้ทั้งสองตัวและพบว่า H สูงขึ้น เภสัชกรควรระบุประเด็นใดไว้ตรวจสอบ?',
-    ['ยืนยันว่า SIM-G ตัวเดียวทำให้เกิดปฏิกิริยา', 'ผู้รับบริการไม่ได้ใช้ SIM-F', 'SIM-F เกิดปฏิกิริยากับยาทุกตัวที่ใช้อยู่', 'มีเหตุให้ไม่นำตัวชี้วัด H มาพิจารณา', 'SIM-F กับ SIM-G อาจเกิดปฏิกิริยาระหว่างกัน'], 4,
-    'การใช้ SIM-F ร่วมกับ SIM-G และการเพิ่มขึ้นของตัวชี้วัด H สอดคล้องกับกติกาปฏิกิริยาระหว่างยาในแบบจำลอง จึงเป็นประเด็นที่ควรตรวจสอบ แต่ยังไม่ยืนยันสาเหตุ'],
-  ['แปลผลตัวชี้วัด J',
-    'ในโจทย์นี้ใช้ตัวชี้วัด J ประเมินการตอบสนอง โดยถือว่าถึงเกณฑ์เมื่อ J ลดลงอย่างน้อย 3 คะแนน หาก J ลดจาก 12 เหลือ 10 ควรแปลผลอย่างไร?',
-    ['ถึงเกณฑ์เพราะ J ลดลง', 'ยังไม่ถึงเกณฑ์เพราะ J ลดลง 2 คะแนน', 'ถึงเกณฑ์เพราะค่าล่าสุดเท่ากับ 10', 'การตอบสนองแย่ลงเพราะค่าการเปลี่ยนแปลงของ J เป็นลบ', 'ยังประเมินไม่ได้เพราะยังไม่มีการวัดครั้งที่สาม'], 1,
-    'J ลดลง 2 คะแนน แต่เกณฑ์สมมติกำหนดว่าต้องลดอย่างน้อย 3 คะแนน'],
-  ['ประเมินผลหลังใช้ยา',
-    'หลังใช้ SIM-H เป้าหมายในแบบจำลองคือให้อาการดีขึ้นและทำกิจวัตรได้ดีขึ้นด้วย ผลประเมินพบว่าอาการดีขึ้น แต่ความสามารถในการทำกิจวัตรเท่าเดิม ควรประเมินผลอย่างไร?',
-    ['ดีขึ้นบางส่วน แต่ยังไม่ถึงเป้าหมายรวม', 'ถึงเป้าหมายแล้วเพราะดีขึ้นหนึ่งด้าน', 'ถึงเป้าหมายแล้วเพราะทำกิจวัตรได้ไม่แย่ลง', 'ทั้งสองด้านไม่ดีขึ้น', 'ผลประเมินอาการใช้ไม่ได้เพราะการทำกิจวัตรไม่เปลี่ยน'], 0,
-    'อาการดีขึ้นหนึ่งด้าน แต่เป้าหมายกำหนดให้ทั้งอาการและการทำกิจวัตรดีขึ้น'],
-  ['อุปสรรคต่อการใช้ยา',
-    'ผู้รับบริการเข้าใจเหตุผลที่ใช้ SIM-J และอยากใช้ต่อ แต่ทำงานสลับกะ เมื่อแจ้งเตือนตามเวลาที่ตั้งไว้กลับหยิบโทรศัพท์ไม่ได้ ปัญหาในกรณีนี้คืออะไร?',
-    ['กังวลว่าใช้ SIM-J ไปเพื่ออะไร', 'อยากหยุดใช้ยา', 'เวลาแจ้งเตือนไม่เข้ากับกิจวัตร', 'แยกภาชนะใส่ยาสองใบได้ยาก', 'ไม่สามารถหายามาใช้ได้'], 2,
-    'อุปสรรคอยู่ที่ไม่สามารถดูการแจ้งเตือนได้ตามเวลาที่ตั้งไว้ เพราะตารางทำงานเปลี่ยนตามกะ'],
-  ['ทบทวนการเปลี่ยนยา',
-    'ในกรณีสมมติ SIM-K และ SIM-L มีบทบาทเหมือนกัน แผนระบุให้ใช้ SIM-L แทน SIM-K แต่ผู้รับบริการแจ้งว่ายังใช้ทั้งสองตัวหลังเปลี่ยนยา ควรทบทวนประเด็นใดก่อน?',
-    ['เป้าหมายยังไม่ได้รับการรักษาเพราะมีชื่อยาทั้งสองตัวในรายการ', 'สงสัยอาการไม่พึงประสงค์แม้ไม่มีรายงานอาการ', 'ขาดค่าตั้งต้นของตัวชี้วัดที่ไม่เกี่ยวข้อง', 'อาจใช้ยาซ้ำซ้อนหลังมีแผนเปลี่ยนยา', 'เป็นการตั้งใจใช้ยาร่วมกันเพราะมีชื่อทั้งสองตัวในประวัติ'], 3,
-    'แผนระบุให้ใช้ยาตัวใหม่แทนตัวเดิม การใช้ทั้งสองตัวจึงอาจเกิดจากการใช้ตัวเดิมต่อโดยไม่ตั้งใจ'],
-  ['เลือกข้อมูลที่ยังขาด',
-    'ตัวเลือกหนึ่งในแบบจำลองจะถูกตัดออกเฉพาะเมื่อผลตัวชี้วัด R เป็นบวก ยืนยันแล้วว่าตัวเลือกนี้ตรงเป้าหมายและตรวจประวัติการใช้ยาแล้ว เก็บตัวอย่างเพื่อตรวจ R แล้วแต่ผลยังไม่ออก ต้องทราบข้อมูลใดก่อนตัดสินใจเลือก?',
-    ['เป้าหมายการรักษาที่ได้รับการยืนยันแล้ว', 'รายการยาที่ใช้อยู่ซึ่งตรวจสอบแล้ว', 'วันที่เก็บตัวอย่างเพื่อตรวจ R', 'ผลของตัวชี้วัดที่อยู่นอกเกณฑ์การเลือก', 'ผลตรวจ R ที่ยืนยันแล้ว'], 4,
-    'ผล R เป็นเงื่อนไขที่ยังไม่ทราบและอาจทำให้ต้องตัดตัวเลือกนี้ออก'],
-];
-
-const decisions = [
-  ['เลือกให้ตรงเป้าหมาย M',
-    'เป้าหมายคือ M ผลตัวชี้วัด K เป็นบวกและผู้รับบริการใช้ SIM-D อยู่ ให้เลือกตัวที่ตรงเป้าหมายและไม่ติดข้อจำกัด SIM-T1 ตรงกับ M แต่ห้ามใช้เมื่อ K เป็นบวก SIM-T2 ตรงกับ M และไม่มีข้อจำกัด SIM-T3 ตรงกับ M แต่ห้ามใช้ร่วมกับ SIM-D ส่วน SIM-T4 ตรงกับ N และ SIM-T5 ตรงกับ P',
-    ['SIM-T1', 'SIM-T3', 'SIM-T4', 'SIM-T5', 'SIM-T2'], 4,
-    'SIM-T2 ตรงกับเป้าหมาย M และใช้ได้ตามเงื่อนไขทั้งเรื่องผล K และการใช้ SIM-D'],
-  ['ตัดสินใจเมื่อมีข้อห้าม',
-    'SIM-U เป็นตัวเลือกเดียวในรายการ แม้ตรงเป้าหมาย แต่ห้ามใช้เมื่อผลตัวชี้วัด L เป็นบวก ผล L ของกรณีนี้เป็นบวก กติกาอนุญาตให้ชะลอการเลือกและส่งต่อเพื่อประเมินใหม่เมื่อไม่มีตัวเลือกที่ผ่านเกณฑ์ ควรทำอะไรต่อ?',
-    ['เลือก SIM-U เพราะตรงเป้าหมาย', 'เลือก SIM-U แล้วค่อยตรวจ L ซ้ำ', 'ชะลอการเลือกและขอให้ประเมินใหม่', 'ถือว่า L เป็นลบไปก่อนโดยยังไม่มีผลตรวจใหม่', 'เปลี่ยนไปใช้ตัวเลือกนอกแบบฝึกหัด'], 2,
-    'ต้องตรวจข้อห้ามก่อนเลือก เมื่อไม่มีตัวเลือกที่ใช้ได้ กติกาให้ส่งต่อเพื่อประเมินใหม่'],
-  ['เลือกตามความต้องการ',
-    'ตัวเลือกสมมติสองตัวผ่านเกณฑ์ทั้งคู่ SIM-V ต้องติดตามแบบพบหน้า ส่วน SIM-W ติดตามทางไกลได้ กติกาให้คำนึงถึงความต้องการของผู้รับบริการเมื่อทั้งสองตัวเลือกใช้ได้ ผู้รับบริการต้องการติดตามทางไกล ควรเสนอตัวเลือกใด?',
-    ['SIM-V เพราะมีการมาพบเพิ่ม', 'SIM-W พร้อมติดตามทางไกล', 'เลือกตัวใดก็ได้โดยไม่คุยเรื่องการติดตาม', 'เสนอให้ใช้ทั้งสองตัวพร้อมกัน', 'ไม่เสนอทั้งสองตัวเพราะผู้รับบริการระบุความต้องการไว้'], 1,
-    'ทั้งสองตัวเลือกผ่านเกณฑ์ แต่ SIM-W ตรงกับความต้องการที่จะติดตามทางไกล'],
-  ['ตรวจความเข้ากันได้ของยา',
-    'SIM-X และ SIM-Y ตรงเป้าหมายทั้งคู่ SIM-X ใช้ร่วมกับ SIM-D ไม่ได้ แต่ SIM-Y ใช้ร่วมได้ โจทย์กำหนดให้ใช้ SIM-D ต่อ ควรเลือกแบบใด?',
-    ['เลือก SIM-X และใช้ SIM-D ต่อ', 'เลือกทั้ง SIM-X และ SIM-Y', 'หยุด SIM-D เพื่อให้ใช้ SIM-X ได้', 'เลือก SIM-Y และใช้ SIM-D ต่อ', 'รอให้เกิดปฏิกิริยาระหว่างยาก่อนค่อยเลือก'], 3,
-    'ในกติกาข้อนี้ SIM-X ใช้ร่วมกับ SIM-D ไม่ได้ ส่วน SIM-Y ตรงเป้าหมายและผ่านเงื่อนไข จึงเลือก SIM-Y โดยใช้ SIM-D ต่อได้'],
-  ['ชั่งน้ำหนักเวลาและการติดตาม',
-    'ทุกตัวเลือกตรงกับเป้าหมายสมมติ โดยการประเมินต้องเกิดขึ้นภายใน 3 หน่วยเวลา จากตัวเลือกที่ผ่านเงื่อนไขนี้ ให้เลือกตัวที่ต้องติดตามผลน้อยครั้งที่สุด แต่ละคู่แสดงจำนวนครั้งที่ติดตาม / เวลาถึงการประเมิน ควรเลือกข้อใด?',
-    ['3 / 2', '2 / 3', '4 / 1', '2 / 4', '1 / 5'], 1,
-    'ข้อ D และ E ใช้เวลาเกิน 3 หน่วย เมื่อเทียบข้อ A, B และ C ที่ผ่านเกณฑ์ ข้อ B ต้องติดตามน้อยครั้งที่สุด'],
-  ['ปรับแผนตามผลใหม่',
-    'ผู้รับบริการใช้ SIM-P อยู่ กติกาจำลองกำหนดว่าเมื่อผลตัวชี้วัด V เป็นบวก ให้เปลี่ยนจาก SIM-P ไปใช้ SIM-Q ซึ่งผ่านเกณฑ์ความเข้ากันได้ ผลตรวจที่ยืนยันแล้วเป็นบวก ควรปรับแผนอย่างไร?',
-    ['เปลี่ยนจาก SIM-P เป็น SIM-Q', 'ใช้ SIM-P ตัวเดียวต่อ', 'เพิ่ม SIM-Q และใช้ SIM-P ต่อ', 'เปลี่ยนไปใช้ SIM-R ที่ไม่อยู่ในรายการ', 'ยังไม่ใช้ผลตรวจนี้ตัดสินใจจนกว่าอาการจะเปลี่ยน'], 0,
-    'ผลบวกที่ได้รับการยืนยันตรงเงื่อนไขให้เปลี่ยนจาก SIM-P ไปเป็น SIM-Q ตามกติกา'],
-  ['วางแผนติดตามตัวชี้วัด',
-    'แบบจำลองระบุว่าหากมีการเปลี่ยนแปลงที่น่ากังวล ตัวชี้วัด Z จะเปลี่ยนก่อนมีอาการ แผนต้องบันทึกค่าตั้งต้นของ Z และตรวจ Z อีกครั้งในการติดตามรอบถัดไป แผนใดทำได้ครบทั้งสองข้อ?',
-    ['บันทึกเฉพาะอาการในการติดตามรอบถัดไป', 'บันทึก Z เฉพาะเมื่อเกิดอาการ', 'บันทึก Z เฉพาะค่าตั้งต้น', 'บันทึกตัวชี้วัดอื่นทั้งสองครั้ง', 'บันทึก Z ตอนนี้และในการติดตามรอบถัดไป'], 4,
-    'กติกากำหนดให้วัด Z สองครั้ง คือค่าตั้งต้นและการติดตามรอบถัดไป'],
-  ['เลือกตามสิ่งที่สำคัญกว่า',
-    'SIM-R และ SIM-S ตรงเป้าหมายสมมติทั้งคู่ SIM-R ติดตามผลง่ายกว่าแต่ไม่มีคู่มือให้อ่าน ส่วน SIM-S มีคู่มือให้อ่านแต่ต้องติดตามผลมากกว่า ผู้รับบริการให้ความสำคัญกับคู่มือมากกว่าความสะดวก ควรเสนอแผนใด?',
-    ['เสนอ SIM-S และอธิบายว่าต้องติดตามผลอย่างไร', 'เสนอ SIM-R โดยดูเฉพาะความสะดวกในการติดตาม', 'เสนอ SIM-R โดยไม่อธิบายข้อแลกเปลี่ยน', 'เสนอให้ใช้ทั้งสองตัวเพื่อให้ได้ประโยชน์ทั้งสองด้าน', 'ชะลอการเลือกเพียงเพราะผู้รับบริการให้ความสำคัญต่างจากเรา'], 0,
-    'SIM-S ตรงเป้าหมายและตอบสิ่งที่ผู้รับบริการให้ความสำคัญมากกว่า การอธิบายขั้นตอนติดตามทำให้เข้าใจว่าต้องแลกกับอะไร'],
-  ['ตรวจสอบความเข้าใจด้วยวิธี Teach-back',
-    'ในการติดตามครั้งถัดไปของแบบจำลอง ผู้รับบริการต้องนำบัตรบันทึกการฝึกจำลองและรายการยาฉบับล่าสุดมาด้วย คำถามใดช่วยเช็กได้ดีที่สุดว่าผู้รับบริการรู้ว่าต้องนำอะไรมาบ้าง?',
-    ['เข้าใจคำแนะนำไหม?', 'จำชื่อเภสัชกรได้ไหม?', 'ปกติจำวันนัดได้ไหม?', 'ครั้งหน้าจะนำอะไรติดตัวมาบ้าง?', 'อยากให้พูดคำแนะนำซ้ำดังขึ้นไหม?'], 3,
-    'คำถามปลายเปิดช่วยให้ผู้รับบริการอธิบายสิ่งที่ต้องเตรียมมาด้วยคำพูดของตนเอง จึงช่วยตรวจสอบความเข้าใจได้'],
-  ['ประเมินใหม่เมื่อยังไม่ถึงเป้า',
-    'เมื่อติดตามผลพบว่า SIM-N ยังไม่ถึงเป้าหมายการตอบสนองในแบบจำลอง กติกาให้ตรวจสอบการใช้จริงและวัดผลซ้ำก่อนเปลี่ยนแผน ควรทำอะไรต่อ?',
-    ['เปลี่ยนไปใช้ตัวเลือกอื่นในรายการทันที', 'ใช้แผนเดิมต่อไปโดยไม่ตรวจผลอีก', 'ยืนยันการใช้จริงและวัดผลซ้ำ', 'สรุปว่าตอบสนองแล้วจากระยะเวลาที่ใช้', 'วัดผลซ้ำโดยไม่ตรวจสอบการใช้จริง'], 2,
-    'ต้องตรวจทั้งการใช้จริงและผลที่วัดซ้ำก่อนเปลี่ยนแผน เพื่อช่วยตีความว่าทำไมจึงยังไม่ถึงเป้า'],
-];
-
-const clinicalDrafts = [
-  ['ประเมินอาการใหม่',
-    'ผู้รับบริการเริ่มใช้ SIM-A และ SIM-B พร้อมกันในวันจันทร์ วันอังคารเกิดอาการที่ตรงกับลักษณะอาการในแบบจำลองของทั้งสองตัว จากข้อมูลที่มี ยังระบุไม่ได้ว่ายาตัวใดน่าสงสัยกว่ากัน เภสัชกรควรบันทึกข้อสรุปใด?',
-    ['ทั้งสองตัวอาจเป็นสาเหตุ ควรหาข้อมูลเพิ่มเพื่อแยกว่าเกี่ยวข้องกับตัวใด', 'สรุปว่าเกิดจาก SIM-A เพราะลักษณะอาการตรงกัน', 'สรุปว่าเกิดจาก SIM-B เพราะอาการเกิดหลังใช้ครั้งแรก', 'บันทึกว่ายืนยันแล้วว่าทั้งสองตัวเกิดปฏิกิริยาระหว่างกัน', 'ตัดทั้ง SIM-A และ SIM-B ออกจากรายการสาเหตุที่สงสัย จนกว่าจะระบุได้ว่าตัวใดเกี่ยวข้อง'], 0,
-    'ทั้งสองตัวเริ่มวันเดียวกันและมีลักษณะอาการตรงกัน ข้อมูลนี้จึงยังแยกสาเหตุไม่ได้ ควรหาข้อมูลเพิ่ม เช่น ประวัติการใช้ก่อนหน้านี้หรือสาเหตุอื่นที่เป็นไปได้', 'CLO 2']
-];
-
-const decisionDraft = ['เลือกตัวที่ใช้ร่วมกันได้',
-  'เลือกสารเพียงตัวเดียวที่ครอบคลุมทั้ง M และ N และใช้ร่วมกับ SIM-D ที่ใช้อยู่ได้ ห้ามรวมหลายตัวเลือก SIM-J ครอบคลุมเฉพาะ M ส่วน SIM-K ครอบคลุมทั้งสองและใช้ร่วมได้ SIM-L ครอบคลุมทั้งสองแต่ใช้ร่วมไม่ได้ SIM-M ครอบคลุมเฉพาะ N และ SIM-N ไม่ครอบคลุมเป้าหมายใดเลย',
-  ['SIM-J', 'SIM-K', 'SIM-L', 'SIM-M', 'SIM-N'], 1,
-  'SIM-K เป็นตัวเลือกเดียวที่ครอบคลุมทั้ง M และ N ด้วยตัวเดียวและใช้ร่วมกับ SIM-D ได้', 'CLO 3'];
-
-const simulatedClinical = [
-  ['ตรวจข้อมูลการใช้ยาที่ขัดกัน',
-    'ผู้รับบริการแจ้งว่าหยุด SIM-G แล้ว แต่ผู้ดูแลบอกว่าอาจยังใช้อยู่ กติกาจำลองกำหนดให้เก็บข้อมูลที่ขัดกันไว้และตรวจสอบการใช้จริง เภสัชกรควรบันทึกอย่างไร?',
-    ['ยืนยันว่าหยุด SIM-G แล้วตามที่ผู้รับบริการแจ้ง', 'ยืนยันว่ายังใช้ SIM-G ตามที่ผู้ดูแลแจ้ง', 'เก็บคำบอกเล่าของผู้ดูแลและลบของผู้รับบริการ', 'บันทึกข้อมูลจากทั้งสองฝ่ายและระบุให้ตรวจสอบว่ายังใช้อยู่หรือไม่', 'ยังไม่บันทึก SIM-G จนกว่าทั้งสองฝ่ายจะให้ข้อมูลตรงกัน'], 3,
-    'ข้อมูลจากทั้งสองฝ่ายเกี่ยวข้องกับการประเมิน และยังสรุปไม่ได้ว่าใช้อยู่หรือไม่ จึงต้องบันทึกทั้งสองฝ่ายและตรวจสอบต่อ', 'CLO 2'],
-  ['ทบทวนทางเลือกหลังวัดผลซ้ำ',
-    'ตรวจสอบแล้วว่าผู้รับบริการทำตามแผนสมมติของ SIM-N จริง ผลวัดซ้ำยังไม่ถึงเป้าหมาย กติกาให้พิจารณาทางเลือกที่ผ่านเกณฑ์ได้เมื่อทำทั้งสองอย่างนี้ครบ ควรทำอะไรต่อ?',
-    ['ใช้แผนเดิมต่อเพราะยืนยันการใช้จริงแล้ว', 'สรุปว่าถึงเป้าหมายแล้วเพราะวัดผลซ้ำ', 'พิจารณาทางเลือกที่ผ่านเกณฑ์ของกรณีนี้', 'เลือกทางเลือกใดก็ได้โดยไม่ตรวจเกณฑ์', 'รอให้แผนเดิมถึงเป้าหมายก่อนค่อยพิจารณาทางเลือก'], 2,
-    'ยืนยันการใช้จริงและวัดซ้ำแล้วว่ายังไม่ถึงเป้าหมาย จึงครบเงื่อนไขให้พิจารณาทางเลือกที่ผ่านเกณฑ์', 'CLO 3']
-];
-
-return { reasoning, decisions, clinicalDrafts, decisionDraft, simulatedClinical };
-})();
-const module10 = (() => {
-const { reasoning, decisions, clinicalDrafts, decisionDraft, simulatedClinical } = module11;
-
-
-// Fictional teaching cases. The order of the options and answer indices match V1.
-const mechanisms = [
-  ['การจับตัวรับ',
-    'ในแบบจำลองเซลล์ ช่วงเริ่มต้น Luma จับตัวรับ R ครบทุกตำแหน่งโดยไม่กระตุ้นตัวรับ เมื่อเพิ่มสารกระตุ้นตัวรับ การตอบสนองกลับเข้าใกล้ค่าสูงสุดเดิม กลไกใดอธิบายผลนี้ได้ดีที่สุด?',
-    ['Luma ทำลายตัวรับ R', 'Luma กระตุ้นเส้นทางส่งสัญญาณอีกเส้นทางหนึ่ง', 'Luma ทำให้ตัวรับหายจากเซลล์อย่างถาวร', 'Luma แข่งขันกับสารกระตุ้นเพื่อจับตัวรับ R', 'Luma ทำให้การส่งสัญญาณไม่ขึ้นกับสารกระตุ้นอีกต่อไป'], 3,
-    'Luma จับตัวรับโดยไม่กระตุ้น และเมื่อเพิ่มสารกระตุ้นแล้วการตอบสนองกลับมาได้ จึงสนับสนุนการแย่งจับตัวรับแบบผันกลับได้'],
-  ['ผลสูงสุดของสาร',
-    'การทดสอบนี้วัดสัญญาณได้ตั้งแต่ 0 ถึง 100 เมื่อทดสอบสารแต่ละชนิดจนจับตัวรับครบทุกตำแหน่ง Rivo ให้สัญญาณ 100 ส่วน Pavo ให้ 55 สรุปอะไรได้จากผลนี้?',
-    ['Pavo จับตัวรับไม่ได้', 'Pavo ให้ผลสูงสุดต่ำกว่า Rivo ในการทดสอบนี้', 'Rivo ต้องจับตัวรับช้ากว่า Pavo', 'Pavo ให้ผลสูงสุดมากกว่า Rivo ในทุกเนื้อเยื่อ', 'ทั้งสองสารให้ผลสูงสุดเท่ากัน'], 1,
-    'แม้จับตัวรับครบเหมือนกัน Pavo ให้สัญญาณสูงสุดต่ำกว่า ผลนี้บอกความต่างของผลสูงสุดในการทดสอบ แต่ยังบอกความเร็วในการจับตัวรับไม่ได้'],
-  ['การปิดกั้นตัวขนส่ง',
-    'ในเซลล์สมมติ ตัวขนส่ง T พาสารติดตาม M จากของเหลวนอกเซลล์เข้าสู่เซลล์ สาร Oro ยับยั้งเฉพาะ T โดยที่การสร้าง M และการเคลื่อนที่ผ่านช่องทางอื่นยังเท่าเดิม ผลทันทีคืออะไร?',
-    ['อัตราการนำสาร M เข้าสู่เซลล์ลดลง', 'M เข้าสู่เซลล์เร็วขึ้น', 'T เปลี่ยนทิศทางการขนส่งทันที', 'M สลายนอกเซลล์เร็วขึ้น', 'เซลล์สร้าง M มากขึ้น'], 0,
-    'เมื่อยับยั้งตัวขนส่งที่พา M เข้าเซลล์ ปริมาณ M ที่เคลื่อนเข้าเซลล์ลดลง ส่วนกระบวนการอื่นคงเดิมตามโจทย์'],
-  ['การยับยั้งเอนไซม์',
-    'เอนไซม์ E เปลี่ยนสารตั้งต้น P เป็นผลิตภัณฑ์ Q หลังเติมสารสมมติ Zeta พบว่า P เพิ่มขึ้นและ Q ลดลง โดยการป้อน P และการกำจัด Q ไม่เปลี่ยนแปลง การเปลี่ยนแปลงใดอธิบายผลทั้งสองอย่างได้?',
-    ['เปลี่ยน P เป็น Q เร็วขึ้น', 'ป้อน P น้อยลง', 'กำจัด Q ช้าลง', 'ป้อนทั้ง P และ Q มากขึ้น', 'เปลี่ยน P เป็น Q ช้าลง'], 4,
-    'เมื่อเปลี่ยน P เป็น Q ช้าลง จะเหลือ P มากขึ้นและสร้าง Q ได้น้อยลง'],
-  ['การข้ามจุดยับยั้ง',
-    'เส้นทางในแบบจำลองคือ ตัวตรวจจับ S → ตัวถ่ายทอดสัญญาณ R → ไฟแสดงสัญญาณ สาร Vela ยับยั้ง S ส่วนสวิตช์อีกตัวกระตุ้น R ได้โดยตรง ผลใดสนับสนุนมากที่สุดว่าจุดที่ถูกยับยั้งอยู่ก่อน R?',
-    ['ทั้งการกระตุ้น S และการกดสวิตช์ R ทำให้ไฟติดอีกครั้งไม่ได้', 'กระตุ้น S แล้วไฟกลับมาติด แต่กดสวิตช์ R แล้วไฟไม่ติด', 'กระตุ้น S แล้วไฟไม่ติด แต่กดสวิตช์ R แล้วไฟกลับมาติด', 'ระหว่างที่มี Vela ทั้งการกระตุ้น S และการกดสวิตช์ R ทำให้ไฟติด', 'กระตุ้นไฟโดยตรงแล้วไฟกลับมาติด แต่กดสวิตช์ R แล้วไฟไม่ติด'], 2,
-    'การกดสวิตช์ R ข้าม S ที่ถูกยับยั้งได้ เมื่อไฟกลับมาติดจึงแสดงว่าการส่งสัญญาณตั้งแต่ R เป็นต้นไปยังทำงานได้'],
-  ['ผลหลังล้างสารออก',
-    'สาร Miro กดการตอบสนองของตัวรับในแบบจำลอง หลังล้าง Miro ออก การตอบสนองกลับสู่ระดับเดิม ระหว่างการทดลองไม่มีการสร้างตัวรับใหม่ ผลนี้สนับสนุนข้อใด?',
-    ['ตัวรับทั้งหมดถูกกำจัดอย่างถาวร', 'ผลกดการตอบสนองในแบบจำลองนี้ผันกลับได้', 'ตัวรับถูกทำลายแบบไม่ผันกลับ', 'การเปลี่ยนแปลงนี้ต้องอาศัยการสร้างตัวรับใหม่', 'ตัวรับตอบสนองเพิ่มขึ้นระหว่างที่มี Miro'], 1,
-    'การตอบสนองกลับมาได้หลังล้างสารออกโดยไม่มีตัวรับใหม่มาทดแทน จึงสนับสนุนว่าผลกดนั้นผันกลับได้'],
-  ['การขนส่งผ่านเยื่อหุ้มเซลล์',
-    'ในแบบจำลอง ปั๊ม X พาสารติดตามจากบริเวณที่มีความเข้มข้นต่ำไปยังบริเวณที่มีความเข้มข้นสูง เมื่อหยุดจ่ายพลังงาน การเคลื่อนที่ก็หยุด กระบวนการใดสอดคล้องกับผลนี้ที่สุด?',
-    ['การเคลื่อนที่ตามความต่างของความเข้มข้นแบบไม่ใช้พลังงาน', 'การแพร่แบบธรรมดาผ่านเยื่อหุ้มเซลล์', 'การเคลื่อนที่ที่ไม่มีการเคลื่อนสุทธิ', 'การขนส่งแบบใช้พลังงาน (Active transport)', 'การเข้าสู่สมดุลโดยไม่ใช้พลังงาน'], 3,
-    'การขนส่งแบบใช้พลังงานในโจทย์นี้อาศัยพลังงานเพื่อขนสารจากบริเวณความเข้มข้นต่ำไปยังบริเวณความเข้มข้นสูง เมื่อไม่มีพลังงานการขนส่งจึงหยุด'],
-  ['การตอบสนองเฉพาะเซลล์',
-    'เซลล์เพาะเลี้ยง A และ B เหมือนกันทุกอย่าง ยกเว้นสาย A มีตัวรับ K ส่วนสาย B ไม่มี ทั้งสองสายมีตัวรายงานสัญญาณเหมือนกัน สารสมมติ Neso ทำให้เกิดสัญญาณเฉพาะในสาย A ผลนี้สนับสนุนข้อใดมากที่สุด?',
-    ['เซลล์สาย B ไม่มีตัวรายงานสัญญาณ', 'Neso กระตุ้นเซลล์ทั้งสองสายได้เท่ากัน', 'การกระตุ้นในแบบจำลองนี้ขึ้นกับการมีตัวรับ K', 'เซลล์สาย A ต้องรับ Neso เข้าเซลล์น้อยกว่า', 'Neso ยับยั้งตัวรับ K ในเซลล์ทั้งสองสาย'], 2,
-    'ทั้งสองสายมีตัวรายงานเหมือนกันและต่างกันที่ตัวรับ K การเกิดสัญญาณเฉพาะในสายที่มี K จึงสนับสนุนว่าการตอบสนองในแบบจำลองนี้ขึ้นกับตัวรับ K'],
-  ['ระยะเวลาการส่งสัญญาณ',
-    'ในการทดสอบจำลอง สัญญาณป้อนกลับ F เพิ่มขึ้นไม่นานหลังสัญญาณขึ้นถึงจุดสูงสุดครั้งแรก F ยับยั้งตัวถ่ายทอดสัญญาณตัวเดียวกับที่ทำให้เกิดจุดสูงสุดนั้น หากยับยั้งเฉพาะ F ผลใดน่าจะเกิดขึ้น?',
-    ['สิ่งกระตุ้นเริ่มต้นอ่อนลง', 'ตัวรายงานสัญญาณถูกกำจัดทันที', 'การตอบสนองหลังจุดสูงสุดสั้นลง', 'ตัวถ่ายทอดสัญญาณไม่ตอบสนองเลย', 'การตอบสนองหลังจุดสูงสุดนานขึ้น'], 4,
-    'F เป็นสัญญาณที่เข้ามาชะลอการตอบสนองภายหลัง เมื่อยับยั้ง F การตอบสนองหลังจุดสูงสุดจึงนานขึ้น'],
-  ['แปลผลการทดสอบตัวรับ',
-    'สาร Tavi จับตัวรับสมมติได้ แต่ตัวรายงานปลายทางไม่แสดงสัญญาณ เมื่อใช้สารควบคุมในเซลล์ชุดเดียวกัน สารควบคุมจับตัวรับเดียวกันและทำให้เกิดสัญญาณ ผลนี้สนับสนุนข้อใดโดยตรง?',
-    ['การจับตัวรับเพียงอย่างเดียวยังบอกไม่ได้ว่าตัวรับถูกกระตุ้น', 'ตัวรายงานสัญญาณเสีย', 'Tavi เข้าไปในสารผสมที่ใช้ทดสอบไม่ได้', 'ทุกครั้งที่สารจับตัวรับ ตัวรายงานจะส่งสัญญาณ', 'Tavi ทำลายตัวรับก่อนที่จะจับได้'], 0,
-    'Tavi จับตัวรับได้โดยไม่ทำให้ตัวรายงานแสดงสัญญาณ จึงต้องแยกการจับตัวรับออกจากการส่งสัญญาณ']
-];
-
-const reviewDrafts = [
-  ...clinicalDrafts,
-  ['การพึ่งตัวถ่ายทอดสัญญาณ',
-    'ในแบบจำลอง ตัวรับส่งสัญญาณผ่านตัวถ่ายทอด X ไปยังตัวรายงาน เมื่อปิดการทำงานของ X การกระตุ้นตัวรับไม่ทำให้เกิดสัญญาณ แต่ตัวรายงานยังส่งสัญญาณได้เมื่อถูกกระตุ้นโดยตรง สรุปข้อใดได้จากผลนี้?',
-    ['ตัวรายงานสัญญาณเสีย', 'ตัวรับส่งสัญญาณได้โดยไม่ต้องผ่าน X', 'เส้นทางจากตัวรับไปถึงตัวรายงานที่ทดสอบนี้ต้องอาศัย X', 'การกระตุ้นตัวรายงานโดยตรงไม่สำเร็จ', 'X ต้องทำงานหลังตัวรายงานสัญญาณ'], 2,
-    'การกระตุ้นโดยตรงยืนยันว่าตัวรายงานยังทำงาน การปิด X จึงตัดการส่งสัญญาณในเส้นทางจากตัวรับถึงตัวรายงานที่ทดสอบ', 'CLO 1'],
-  decisionDraft
-];
-
-const toQuestion = ([title, stem, choices, answer, rationale, clo]) => ({ title, stem, choices, answer, rationale, clo });
-const approvedContent = [mechanisms, reasoning, decisions].flatMap((group, index) =>
-  group.map(row => toQuestion([...row, 'CLO ' + (index + 1)])));
-const pendingContent = reviewDrafts.map(toQuestion);
-
-const simulatedContent = [
-  toQuestion(simulatedClinical[0]),
-  toQuestion(['เส้นทางส่งสัญญาณคู่ขนาน',
-    'ในแบบจำลองเพื่อการเรียนรู้ เส้นทาง A หรือ B ต่างกระตุ้นตัวรายงานสัญญาณเดียวกันได้ สารทดสอบยับยั้งเฉพาะ A จากนั้นจึงกระตุ้น B คาดว่าจะเกิดอะไรขึ้น?',
-    ['ตัวรายงานถูกกระตุ้นผ่าน B', 'ตัวรายงานไม่ส่งสัญญาณเพราะทั้งสองเส้นทางถูกยับยั้ง', 'เส้นทาง B ทำลายเส้นทาง A อย่างถาวร', 'ตัวรายงานส่งสัญญาณได้เองโดยไม่ขึ้นกับทั้งสองเส้นทาง', 'สารทดสอบเริ่มกระตุ้นเส้นทาง A'], 0,
-    'เส้นทางใดเส้นทางหนึ่งก็กระตุ้นตัวรายงานได้ และ B ยังทำงานหลังจาก A ถูกยับยั้ง', 'CLO 1']),
-  toQuestion(simulatedClinical[1])
-];
-
-return { approvedContent, pendingContent, simulatedContent };
-})();
-const module9 = (() => {
-const { STUDENTS } = module2;
-const { starterSkill } = module3;
-const { approvedContent, pendingContent } = module10;
-
-
-
-
-const SEED_DATE = '2026-09-14T09:00:00.000Z';
-const seedQuestionId = number => 'Q' + String(number).padStart(2, '0');
-
-function createSeed() {
-  const questions = [...approvedContent, ...pendingContent].map((item, index) => {
-    const id = seedQuestionId(index + 1);
-    const status = index < approvedContent.length ? 'approved' : 'pending';
-    const revision = {
-      ...item, ...starterSkill(index), choices: [...item.choices], id: id + '.r1', status, approvalOrder: 0,
-      source: id === 'Q31' ? 'Predefined simulated AI' : 'Faculty authored', reviewNote: '', updatedAt: SEED_DATE, dataOrigin: 'SEED'
-    };
-    return { id, revisions: [revision], activeRevisionId: status === 'approved' ? revision.id : null,
-      workingRevisionId: status === 'pending' ? revision.id : null };
-  });
-  const state = { version: 2, students: STUDENTS.map(item => ({ ...item })), questions, attempts: [], sessions: [], sequence: 0, questionNumber: questions.length };
-  const sampleSets = [
-    [[2, 3, 4, 5, 6], [11, 12, 13, 21, 22]],
-    [[1, 4, 7, 12, 14], [17, 21, 23, 24, 29]],
-    [[2, 3, 8, 11, 13], [15, 22, 24, 26, 28]]
-  ];
-  const alexResults = [[true, true, true, true, false], [true, true, false, false, true]];
-  state.students.forEach((student, studentIndex) => {
-    sampleSets[studentIndex % sampleSets.length].forEach((numbers, setIndex) => {
-      const date = setIndex ? '2026-09-14T09:15:00.000Z' : '2026-09-12T09:15:00.000Z';
-      const session = {
-        id: 'P' + (++state.sequence), studentId: student.id, mode: 'daily', focus: setIndex ? 'CLO 2' : 'CLO 1',
-        items: numbers.map(number => ({ questionId: seedQuestionId(number), revisionId: seedQuestionId(number) + '.r1' })),
-        responses: {}, startedAt: date, completedAt: date, index: numbers.length - 1
-      };
-      numbers.forEach((number, index) => {
-        const question = questions[number - 1];
-        const correct = studentIndex === 0 ? alexResults[setIndex][index]
-          : (studentIndex * 3 + index * 7 + setIndex) % 10 < (number <= 10 ? 8 : number <= 20 ? 7 : 5);
-        const order = ++state.sequence;
-        const answer = question.revisions[0].answer;
-        const attempt = {
-          id: 'A' + order, order, sessionId: session.id, studentId: student.id, ...session.items[index],
-          answer: correct ? answer : (answer + 1) % 5, correct, at: date, dataOrigin: 'SEED'
-        };
-        state.attempts.push(attempt);
-        session.responses[index] = attempt.id;
-      });
-      state.sessions.push(session);
-    });
-  });
-  return state;
-}
-
-return { SEED_DATE, seedQuestionId, createSeed };
-})();
-const module13 = (() => {
-
-// Exact V1 content used to identify unedited saved questions. Keep this archive fixed.
-const approvedV1 = [
-  {
-    "title": "Receptor occupancy",
-    "stem": "In a cell model, compound Luma fully occupies receptor R without activating it. Adding more of the model agonist shifts the response back toward its original maximum. Which mechanism fits these observations?",
-    "choices": [
-      "Luma destroys receptor R.",
-      "Luma activates a separate pathway.",
-      "Luma permanently removes receptors from the cell.",
-      "Luma competes with the agonist at receptor R.",
-      "Luma makes the signal independent of the agonist."
-    ],
-    "answer": 3,
-    "rationale": "Occupation without activation and recovery at higher agonist levels support reversible competition at the receptor.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Maximum effect",
-    "stem": "In an assay, signal is measured from 0 to 100. At saturation, compound Rivo gives a signal of 100 and compound Pavo gives 55 even though both occupy all available receptors. Which conclusion follows?",
-    "choices": [
-      "Pavo cannot bind the receptor.",
-      "Pavo has a lower maximum effect in this assay.",
-      "Rivo must bind more slowly.",
-      "Pavo has a greater maximum effect in every tissue.",
-      "Both compounds have the same maximum effect."
-    ],
-    "answer": 1,
-    "rationale": "Full occupancy with a smaller maximum signal demonstrates lower efficacy in this assay. The observation tells us nothing about binding speed.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Transport blockade",
-    "stem": "In a fictional cell, transporter T normally moves marker M from the outer fluid into the cell. Compound Oro selectively blocks T. Marker production and all other movement are fixed. Which immediate change is expected?",
-    "choices": [
-      "Reduced entry of M",
-      "Faster entry of M",
-      "Immediate reversal of T",
-      "Faster breakdown of M outside the cell",
-      "Increased production of M"
-    ],
-    "answer": 0,
-    "rationale": "Blocking the stated inward transporter reduces movement of M into the cell while the other processes stay fixed.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Enzyme inhibition",
-    "stem": "Enzyme E converts precursor P into product Q. After adding fictional compound Zeta, P increases and Q decreases. Input of P and removal of Q are unchanged. Which change explains both findings?",
-    "choices": [
-      "Faster conversion from P to Q",
-      "Reduced input of P",
-      "Slower removal of Q",
-      "Increased input of both P and Q",
-      "Slower conversion from P to Q"
-    ],
-    "answer": 4,
-    "rationale": "Reduced conversion leaves more precursor unused and produces less product.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Pathway bypass",
-    "stem": "The model pathway is sensor S → relay R → reporter light. Compound Vela blocks S. A separate switch activates R directly. What result most strongly supports the block being upstream of R?",
-    "choices": [
-      "Neither sensor stimulation nor the R switch restores the light.",
-      "Sensor stimulation restores the light, but the R switch fails.",
-      "Sensor stimulation fails, but the R switch restores the light.",
-      "Sensor stimulation and the R switch both activate the reporter under Vela.",
-      "Direct reporter activation restores the light, but the R switch fails."
-    ],
-    "answer": 2,
-    "rationale": "Direct activation of R bypasses the sensor. A restored reporter shows that signaling downstream of the block can still operate.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Washout experiment",
-    "stem": "Compound Miro suppresses a fictional receptor response. The response returns to baseline after Miro is washed away. The model does not make new receptors during this experiment. What does this support?",
-    "choices": [
-      "Permanent removal of all receptors",
-      "A reversible suppression in this model",
-      "Irreversible receptor destruction",
-      "A change that requires receptor synthesis",
-      "A rise in the receptor response during exposure"
-    ],
-    "answer": 1,
-    "rationale": "Recovery after washout without receptor replacement supports a reversible effect.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Membrane transport observation",
-    "stem": "In a simulator, pump X moves marker from a region of lower concentration into a region of higher concentration. The movement stops when the energy supply is removed. Which process best fits?",
-    "choices": [
-      "Passive flow down a gradient",
-      "Simple diffusion through the membrane",
-      "Flow with no net movement",
-      "Energy-dependent active transport",
-      "Energy-independent equilibration"
-    ],
-    "answer": 3,
-    "rationale": "Movement against a concentration gradient that stops without energy is characteristic of active transport.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Selective response",
-    "stem": "Two cell lines are identical except that line A has receptor K and line B lacks it. Both have the same reporter. Fictional compound Neso activates the reporter only in line A. Which interpretation is best supported?",
-    "choices": [
-      "The reporter is absent from line B.",
-      "Neso activates both lines equally.",
-      "Activation in this model depends on the presence of K.",
-      "Line A must take up less Neso.",
-      "Neso blocks K in both lines."
-    ],
-    "answer": 2,
-    "rationale": "The cells share the reporter and differ in K. Activation only in the line that expresses K supports receptor dependence in this model.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Signal timing",
-    "stem": "In a fictional stimulation assay, feedback signal F rises shortly after an initial peak. F inhibits the same relay that produced the peak. If only F is blocked, what change is most likely?",
-    "choices": [
-      "A weaker initial stimulus",
-      "Immediate removal of the reporter",
-      "A shorter relay response after the peak",
-      "No relay response at any time",
-      "A longer relay response after the peak"
-    ],
-    "answer": 4,
-    "rationale": "F acts as a delayed brake. Blocking it extends the relay response after the initial peak.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Receptor assay interpretation",
-    "stem": "Compound Tavi binds a fictional receptor, but the downstream reporter stays silent. A control compound binds the same receptor and produces a signal in the same cells. Which claim is directly supported?",
-    "choices": [
-      "Receptor binding alone is insufficient to establish activation.",
-      "The reporter is broken.",
-      "Tavi cannot enter the assay mixture.",
-      "All receptor binding activates the reporter.",
-      "Tavi destroyed the receptor before it could bind."
-    ],
-    "answer": 0,
-    "rationale": "Tavi binds without generating the reporter response, so binding and signaling are distinct observations.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Characterize the symptom",
-    "stem": "A person using SIM-A reports afternoon dizziness. The fictional assessment distinguishes dizziness on standing from spinning at rest. Which question best distinguishes those patterns?",
-    "choices": [
-      "Has SIM-A helped your original concern?",
-      "Does the dizziness occur when standing, or does it feel like spinning while you are at rest?",
-      "How long have you used this pharmacy?",
-      "Do you prefer to discuss the medicine in writing?",
-      "What time did you collect SIM-A?"
-    ],
-    "answer": 1,
-    "rationale": "The position and activity at symptom onset distinguish the two patterns defined in the case.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Reconcile the medication history",
-    "stem": "A profile lists SIM-C as active. The person reports replacing it with SIM-D last week. The reconciliation rule records what the person uses and flags discrepancies. What should the pharmacist record?",
-    "choices": [
-      "SIM-D as reported in use and SIM-C as a discrepancy to verify.",
-      "SIM-C as the only current agent.",
-      "Both agents as confirmed in use.",
-      "SIM-D as stopped because it is absent from the profile.",
-      "Neither agent until the profile is updated."
-    ],
-    "answer": 0,
-    "rationale": "The reported current agent belongs in the history. The conflict with the profile is flagged for verification.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Build the symptom timeline",
-    "stem": "The simulation asks whether a new symptom followed first use of SIM-E. SIM-E was supplied Monday, first used Wednesday, and the symptom began Tuesday. What does the timeline show?",
-    "choices": [
-      "The symptom followed first use by a day.",
-      "Supply on Monday establishes exposure.",
-      "The symptom and first use occurred together.",
-      "The symptom preceded first use.",
-      "The timeline establishes that SIM-E caused the symptom."
-    ],
-    "answer": 3,
-    "rationale": "Exposure starts at first use on Wednesday. The symptom began Tuesday, a day earlier.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Assess a suspected reaction",
-    "stem": "SIM-A was unchanged. SIM-B began three days before review. A symptom began one day after first use and matches SIM-B’s fictional profile. The case rule treats timing as a clue. What is supported?",
-    "choices": [
-      "SIM-B is confirmed as the cause.",
-      "SIM-A is the stronger candidate because it was used longer.",
-      "SIM-B is a plausible suspect and the cause remains unconfirmed.",
-      "The profile match makes the timing irrelevant.",
-      "SIM-B is ruled out because the symptom was delayed."
-    ],
-    "answer": 2,
-    "rationale": "Timing and profile match support suspicion. Other explanations still need to be considered.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Recognize a possible interaction",
-    "stem": "The simulation lists one interaction: concurrent SIM-F and SIM-G may raise marker H. The person reports both in use and H has risen. Which finding should the pharmacist flag?",
-    "choices": [
-      "A confirmed reaction to SIM-G alone.",
-      "A failure to use SIM-F.",
-      "An interaction between SIM-F and every active agent.",
-      "A reason to disregard marker H.",
-      "A possible SIM-F and SIM-G interaction."
-    ],
-    "answer": 4,
-    "rationale": "The two reported agents and direction of the marker change match the fictional interaction rule.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Interpret a fictional marker",
-    "stem": "For this case, marker J is a response indicator. A change of at least 3 points downward meets the response rule. J went from 12 to 10. How should it be classified?",
-    "choices": [
-      "Response met because J decreased.",
-      "Response threshold not met because J fell by 2.",
-      "Response met because the final value is 10.",
-      "Worsening because the change is negative.",
-      "Unevaluable because the outcome has not been measured at a third time point."
-    ],
-    "answer": 1,
-    "rationale": "The measured drop is 2 points. The fictional rule requires a reduction of at least 3.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Assess treatment response",
-    "stem": "After SIM-H, the simulation target is improvement in both symptom rating and ability to complete a routine task. Symptoms improve, but task ability is unchanged. What is the best assessment?",
-    "choices": [
-      "Partial improvement with the combined target still unmet.",
-      "Full response because one measure improved.",
-      "Full response because function did not worsen.",
-      "No improvement on either measure.",
-      "The symptom rating is invalid because the task is unchanged."
-    ],
-    "answer": 0,
-    "rationale": "One measure improved. The target requires improvement in both.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Identify an adherence barrier",
-    "stem": "A person understands the purpose of SIM-J and wants to continue it. Rotating shifts make the fixed reminder arrive while their phone is inaccessible. Which barrier is described?",
-    "choices": [
-      "Concern about the purpose of SIM-J.",
-      "A preference to stop the medicine.",
-      "A reminder that does not fit the daily routine.",
-      "Difficulty distinguishing two medicine containers.",
-      "Inability to obtain a supply."
-    ],
-    "answer": 2,
-    "rationale": "The report identifies reminder access and shift schedules as the practical barrier.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Medication transition review",
-    "stem": "In this teaching case SIM-K and SIM-L serve the same fictional role. The plan lists SIM-L as replacing SIM-K, but the person reports using both after the switch. Which issue merits review first?",
-    "choices": [
-      "An untreated target because both agents are listed.",
-      "A suspected reaction despite no symptoms being reported.",
-      "A missing baseline for an unrelated marker.",
-      "Possible duplicate therapy after the planned replacement.",
-      "Intentional combination therapy because both appear in the history."
-    ],
-    "answer": 3,
-    "rationale": "The plan describes replacement. Concurrent use suggests the previous agent may have been continued unintentionally.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Prioritize missing information",
-    "stem": "A proposed simulation choice is excluded only when marker R is positive. Goal alignment and medication history are already confirmed. R was collected, but its result is unavailable. What information is needed before selecting the option?",
-    "choices": [
-      "The confirmed treatment goal.",
-      "The verified list of active medicines.",
-      "The date the marker sample was collected.",
-      "The result of a marker outside the selection rule.",
-      "The verified result for marker R."
-    ],
-    "answer": 4,
-    "rationale": "Marker R is the unresolved condition that can exclude the option.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Select for target M",
-    "stem": "The target is M. Marker K is positive and SIM-D is in use. Select an option that matches M and passes all restrictions. T1 targets M and excludes K-positive cases. T2 targets M with no restrictions. T3 targets M and excludes SIM-D. T4 targets N and T5 targets P.",
-    "choices": [
-      "SIM-T1",
-      "SIM-T3",
-      "SIM-T4",
-      "SIM-T5",
-      "SIM-T2"
-    ],
-    "answer": 4,
-    "rationale": "SIM-T2 matches M and passes both the marker and medication checks.",
-    "clo": "CLO 3"
-  },
-  {
-    "title": "Respect an exclusion",
-    "stem": "SIM-U is the only listed option. It meets the goal but is excluded when marker L is positive. L is positive. The protocol permits holding selection and referring for reassessment when no listed alternative qualifies. What is the next action?",
-    "choices": [
-      "Choose SIM-U because it matches the goal.",
-      "Choose SIM-U and recheck L afterward.",
-      "Hold selection and request reassessment.",
-      "Assume that L is negative without a new result.",
-      "Substitute an option outside the teaching list."
-    ],
-    "answer": 2,
-    "rationale": "The exclusion applies before selection. The protocol gives reassessment as the next action when no option qualifies.",
-    "clo": "CLO 3"
-  },
-  {
-    "title": "Match a patient preference",
-    "stem": "Two fictional options meet the clinical rules. SIM-V requires an in-person check-in and SIM-W permits a remote check-in. The case asks the pharmacist to honor the stated preference when both options qualify. The person prefers remote. What should be offered?",
-    "choices": [
-      "SIM-V because it adds a visit.",
-      "SIM-W with remote check-in.",
-      "Either option without discussing check-in.",
-      "Both options together.",
-      "Neither option because a preference was stated."
-    ],
-    "answer": 1,
-    "rationale": "Both options qualify. SIM-W matches the stated preference for remote check-in.",
-    "clo": "CLO 3"
-  },
-  {
-    "title": "Medication compatibility review",
-    "stem": "SIM-X and SIM-Y both cover the target. SIM-X is incompatible with current SIM-D. SIM-Y is compatible. The scenario requires SIM-D to stay in use. Which choice follows the rules?",
-    "choices": [
-      "Choose SIM-X and retain SIM-D.",
-      "Choose both SIM-X and SIM-Y.",
-      "Stop SIM-D to allow SIM-X.",
-      "Choose SIM-Y and retain SIM-D.",
-      "Wait for an interaction before selecting."
-    ],
-    "answer": 3,
-    "rationale": "SIM-Y meets the target without triggering the listed incompatibility or changing SIM-D.",
-    "clo": "CLO 3"
-  },
-  {
-    "title": "Weigh a defined trade-off",
-    "stem": "Every option meets the fictional target. Assessment must occur within 3 time units. Among eligible options, choose the one requiring the fewest check-ins. The pairs show check-ins and assessment time. Which option fits?",
-    "choices": [
-      "3 / 2",
-      "2 / 3",
-      "4 / 1",
-      "2 / 4",
-      "1 / 5"
-    ],
-    "answer": 1,
-    "rationale": "Options D and E take longer than 3 time units. Among A, B and C, option B requires the fewest check-ins.",
-    "clo": "CLO 3"
-  },
-  {
-    "title": "Modify a plan after a new finding",
-    "stem": "SIM-P is in use. When marker V becomes positive the simulation rule requires replacing SIM-P with compatible SIM-Q. A verified result is positive. What modification follows?",
-    "choices": [
-      "Replace SIM-P with SIM-Q.",
-      "Keep SIM-P alone.",
-      "Add SIM-Q while keeping SIM-P.",
-      "Switch to unlisted SIM-R.",
-      "Ignore the verified result until symptoms change."
-    ],
-    "answer": 0,
-    "rationale": "The verified positive marker triggers the specified replacement of SIM-P with SIM-Q.",
-    "clo": "CLO 3"
-  },
-  {
-    "title": "Choose a monitoring plan",
-    "stem": "The model says a concerning change first appears in marker Z before symptoms. A monitoring plan must record baseline Z and check it again at the next review. Which plan meets both requirements?",
-    "choices": [
-      "Record symptoms alone at the next review.",
-      "Record Z only if symptoms appear.",
-      "Record Z only at baseline.",
-      "Record a different marker at both visits.",
-      "Record Z now and at the next review."
-    ],
-    "answer": 4,
-    "rationale": "The rule requires two Z measurements, one at baseline and one at the next review.",
-    "clo": "CLO 3"
-  },
-  {
-    "title": "Use the stated priority",
-    "stem": "SIM-R and SIM-S both meet the fictional target. SIM-R has a simpler follow-up process but lacks the learner’s preferred written guide. SIM-S has a written guide but requires more follow-up. The person ranks written material above convenience. Which plan should be offered?",
-    "choices": [
-      "SIM-S and explain its follow-up requirement.",
-      "SIM-R based on follow-up alone.",
-      "SIM-R without describing the trade-off.",
-      "Both agents to capture both benefits.",
-      "Defer solely because the preference differs from yours."
-    ],
-    "answer": 0,
-    "rationale": "SIM-S meets the goal and the higher-ranked preference. Explaining follow-up makes the trade-off clear.",
-    "clo": "CLO 3"
-  },
-  {
-    "title": "Counsel using teach-back",
-    "stem": "In a fictional simulation, the next review includes bringing the simulation record card and an updated medication list. Which prompt best checks that the person knows what to bring?",
-    "choices": [
-      "Do you understand the instructions?",
-      "Can you repeat the name of the pharmacist?",
-      "Do you usually remember appointments?",
-      "What will you bring to the next review?",
-      "Would you like me to repeat the instructions louder?"
-    ],
-    "answer": 3,
-    "rationale": "An open teach-back question lets the person explain the action in their own words.",
-    "clo": "CLO 3"
-  },
-  {
-    "title": "Reassess an unmet target",
-    "stem": "At review, SIM-N has not met the fictional response target. The teaching protocol says to verify actual use and repeat the outcome measure before changing the plan. What should happen next?",
-    "choices": [
-      "Switch immediately to another listed agent.",
-      "Keep the plan indefinitely without checking the result.",
-      "Confirm use and repeat the outcome measure.",
-      "Declare a response based on time in use.",
-      "Repeat the outcome without checking actual use."
-    ],
-    "answer": 2,
-    "rationale": "Both checks are specified before a change. They help interpret why the target appears unmet.",
-    "clo": "CLO 3"
-  }
-];
-
-const pendingV1 = [
-  {
-    "title": "Assess a new symptom",
-    "stem": "SIM-A and SIM-B both started Monday. A symptom matching both fictional profiles appeared Tuesday. The case rule gives both agents equal weight on this evidence. What should the pharmacist document?",
-    "choices": [
-      "Both agents are possible causes. Gather information that could distinguish them.",
-      "Attribute the symptom to SIM-A because its profile matches.",
-      "Attribute the symptom to SIM-B because the symptom followed first use.",
-      "Record a confirmed interaction between the two agents.",
-      "Rule out both agents until one can be distinguished."
-    ],
-    "answer": 0,
-    "rationale": "The agents have the same start date and both profiles match. Neither finding distinguishes them. Seek additional information, such as earlier exposure or another explanation.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Check reporter dependence",
-    "stem": "A simulated receptor feeds a reporter through relay X. When X is disabled, receptor activation produces no reporter signal. The reporter still turns on when activated directly. Which conclusion fits?",
-    "choices": [
-      "The reporter is broken.",
-      "The receptor can signal without X.",
-      "X is required for the tested receptor-to-reporter route.",
-      "Direct activation failed.",
-      "X must act after the reporter."
-    ],
-    "answer": 2,
-    "rationale": "The reporter passes its direct control. Disabling X interrupts the tested route from receptor to reporter.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Select a compatible option",
-    "stem": "Choose one agent that covers M and N and is compatible with current SIM-D. Combining agents is prohibited. SIM-J covers M only. SIM-K covers both and is compatible. SIM-L covers both but is incompatible. SIM-M covers N only. SIM-N covers neither.",
-    "choices": [
-      "SIM-J",
-      "SIM-K",
-      "SIM-L",
-      "SIM-M",
-      "SIM-N"
-    ],
-    "answer": 1,
-    "rationale": "SIM-K is the only single option that covers both targets and is compatible with SIM-D.",
-    "clo": "CLO 3"
-  }
-];
-
-const simulatedV1 = [
-  {
-    "title": "Clarify conflicting reports",
-    "stem": "The person reports stopping SIM-G. Their caregiver says the person may still be using it. The simulation rule requires keeping conflicting reports and verifying current use. What should the pharmacist record?",
-    "choices": [
-      "Record SIM-G as confirmed stopped based on the person’s report.",
-      "Record SIM-G as confirmed active based on the caregiver’s report.",
-      "Keep the caregiver’s report and remove the person’s account.",
-      "Document both reports and flag current use for verification.",
-      "Omit SIM-G until both accounts agree."
-    ],
-    "answer": 3,
-    "rationale": "Both reports are relevant and current use remains uncertain. Preserve both accounts and verify the discrepancy.",
-    "clo": "CLO 2"
-  },
-  {
-    "title": "Trace parallel pathways",
-    "stem": "In a teaching model, either route A or route B can activate the same reporter. A test compound blocks route A only. Route B is then stimulated. What is predicted?",
-    "choices": [
-      "The reporter activates through B.",
-      "The reporter stays off because both routes are blocked.",
-      "Route B permanently destroys route A.",
-      "The reporter becomes independent of both routes.",
-      "The test compound begins activating A."
-    ],
-    "answer": 0,
-    "rationale": "The model permits either route to activate the reporter, and B remains available after A is blocked.",
-    "clo": "CLO 1"
-  },
-  {
-    "title": "Reassess after a verified result",
-    "stem": "Actual use of the fictional SIM-N plan is confirmed. A repeat assessment still shows the target is unmet. The protocol permits considering a qualifying alternative once both checks are complete. What is the next action?",
-    "choices": [
-      "Continue the current plan because actual use is confirmed.",
-      "Declare the target met because the result was repeated.",
-      "Consider an alternative that meets the case criteria.",
-      "Choose any alternative without checking eligibility.",
-      "Postpone consideration until the current plan reaches the target."
-    ],
-    "answer": 2,
-    "rationale": "Actual use and the repeated unmet result satisfy both checks. The rule allows considering alternatives that meet the case criteria.",
-    "clo": "CLO 3"
-  }
-];
-
-return { approvedV1, pendingV1, simulatedV1 };
-})();
-const module12 = (() => {
-const { SIM_AI } = module2;
-const { starterSkill, templateSkill } = module3;
-const { approvedContent, pendingContent, simulatedContent } = module10;
-const { approvedV1, pendingV1, simulatedV1 } = module13;
-const { SEED_DATE, seedQuestionId } = module9;
-
-
-
-
-
-
-const thaiSeed = [...approvedContent, ...pendingContent];
-const stock = new Map([...approvedV1, ...pendingV1].map((original, index) => {
-  const id = seedQuestionId(index + 1);
-  return [id, {
-    original, translated: thaiSeed[index], skill:starterSkill(index),
-    status: index < approvedV1.length ? 'approved' : 'pending',
-    source: id === 'Q31' ? SIM_AI : 'Faculty authored'
-  }];
-}));
-// Match older wording only for untouched stock that is not referenced by a practice set.
-const previousThai = new Map([
-  ['Q24',{...thaiSeed[23],rationale:"SIM-Y ตรงเป้าหมายและใช้ร่วมกับ SIM-D ได้ตามกติกา จึงไม่ต้องเปลี่ยนการใช้ SIM-D"}],
-  ['Q31',{...thaiSeed[30],stem:thaiSeed[30].stem.replace("จากข้อมูลที่มี ยังระบุไม่ได้ว่ายาตัวใดน่าสงสัยกว่ากัน เภสัชกรควรบันทึกข้อสรุปใด?", "กติกาให้น้ำหนักกับทั้งสองตัวเท่ากันจากข้อมูลนี้ เภสัชกรควรบันทึกอย่างไร?")}]
-]);
-const mockDrafts = new Map(simulatedV1.map((original, index) =>
-  [original.title, { original, translated: simulatedContent[index], skill:templateSkill(index) }]));
-
-function sameContent(revision, original) {
-  return revision.title === original.title && revision.stem === original.stem
-    && revision.clo === original.clo && revision.answer === original.answer
-    && revision.rationale === original.rationale && revision.choices.length === original.choices.length
-    && revision.choices.every((choice, index) => choice === original.choices[index]);
-}
-
-function originalQuestion(question, revision) {
-  const seed = stock.get(question.id);
-  if (seed && revision.dataOrigin === 'SEED' && revision.updatedAt === SEED_DATE
-    && revision.status === seed.status && revision.source === seed.source && revision.approvalOrder === 0) {
-    const previous = previousThai.get(question.id);
-    return previous && sameContent(revision,previous) ? {...seed,original:previous} : seed;
-  }
-  if (revision.dataOrigin === 'DEMO_INTERACTION' && revision.source === SIM_AI && revision.status === 'draft') {
-    return mockDrafts.get(revision.title);
-  }
-}
-
-function restoreStockSkills(state) {
-  for (const question of state.questions) {
-    const revision = question.revisions[0];
-    if (revision?.id !== question.id + '.r1' || Object.hasOwn(revision,'skillLevel')) continue;
-    const seed = stock.get(question.id);
-    if (seed && revision.dataOrigin === 'SEED' && revision.source === seed.source &&
-      [seed.original,seed.translated,previousThai.get(question.id)].some(item => item && sameContent(revision,item))) {
-      Object.assign(revision,seed.skill);
-    } else if (revision.source === SIM_AI) {
-      const mock = [...mockDrafts.values()].find(item =>
-        sameContent(revision,item.original) || sameContent(revision,item.translated));
-      if (mock) Object.assign(revision,mock.skill);
-    }
-  }
-}
-
-function localizeSavedSeed(state) {
-  restoreStockSkills(state);
-  const referenced = new Set(state.attempts.map(attempt => attempt.revisionId));
-  for (const session of state.sessions) {
-    for (const item of session.items) referenced.add(item.revisionId);
-  }
-
-  for (const question of state.questions) {
-    const [revision] = question.revisions;
-    // A saved practice set or submission keeps the original wording as well as its option indices.
-    if (question.revisions.length !== 1 || revision.id !== question.id + '.r1'
-      || revision.reviewNote || referenced.has(revision.id)) continue;
-
-    const entry = originalQuestion(question, revision);
-    if (!entry || !sameContent(revision, entry.original)) continue;
-    const { translated } = entry;
-    if (translated.clo !== revision.clo || translated.answer !== revision.answer
-      || translated.choices.length !== revision.choices.length) continue;
-
-    const { title, stem, choices, rationale } = translated;
-    Object.assign(revision, { title, stem, choices: [...choices], rationale });
-  }
-  return state;
-}
-
-return { localizeSavedSeed };
-})();
-const module14 = (() => {
-const { CLOS } = module2;
-const { activeRevision, pendingRevision, saveQuestion } = module5;
-
-
-
-const storedPlans = state => state.teachingPlans ?? [];
-const findPlan = (state,id) => storedPlans(state).find(plan => plan.id === id);
-const validClo = id => CLOS.some(clo => clo.id === id);
-
-function validPlanShelf(plans) {
-  return plans === undefined || (Array.isArray(plans) && plans.every(plan =>
-    /^TP\d+$/.test(plan?.id) && typeof plan.title === 'string' && Array.isArray(plan.topics) && plan.topics.length &&
-    plan.topics.every(topic => /^line-\d+$/.test(topic?.id) && typeof topic.title === 'string' &&
-      validClo(topic.clo) && typeof topic.profileKey === 'string' && typeof topic.source?.text === 'string' &&
-      ['conditions','activities'].every(key => Array.isArray(topic[key]) && topic[key].every(line => typeof line === 'string'))) &&
-    Array.isArray(plan.adjustments) && plan.adjustments.every(item => typeof item?.activity === 'string')));
-}
-
-function confirmTeachingPlan(state,title,entries) {
-  title = title.trim();
-  if (!title || title.length > 160) throw Error('ระบุชื่อแผนไม่เกิน 160 ตัวอักษร');
-  const topics = entries.filter(entry => entry.include).map(({topic,confirmed}) => {
-    if (!confirmed?.confirmed || !validClo(confirmed.clo) || !topic.title.trim() || topic.title.length > 100)
-      throw Error('ระบุชื่อและเลือก CLO ให้ครบทุกหัวข้อที่ต้องการบันทึก หรือเลือกข้ามหัวข้อนั้น');
-    return {
-      id:topic.id,title:topic.title,conditions:[...topic.conditions],activities:[...topic.activities],
-      clo:confirmed.clo,profileKey:confirmed.profileKey,source:topic.source
-    };
-  });
-  if (!topics.length) throw Error('เลือกอย่างน้อยหนึ่งหัวข้อก่อนยืนยันแผน');
-  const plans = state.teachingPlans ??= [];
-  const signature = JSON.stringify({title,topics});
-  const existing = plans.find(plan => JSON.stringify({title:plan.title,topics:plan.topics}) === signature);
-  if (existing) return existing;
-  const plan = {id:'TP' + (++state.sequence),title,topics,adjustments:[]};
-  plans.push(plan);
-  return plan;
-}
-
-function linkedQuestion(state,planId,topicId) {
-  return state.questions.find(question => question.revisions.some(revision =>
-    revision.planLink?.planId === planId && revision.planLink?.topicId === topicId));
-}
-
-function planQuestionRefs(state,planId,topicId) {
-  const question = linkedQuestion(state,planId,topicId);
-  const revision = question && activeRevision(question);
-  return revision?.planLink?.aligned &&
-    revision.planLink.planId === planId && revision.planLink.topicId === topicId
-    ? [{questionId:question.id,revisionId:revision.id}] : [];
-}
-
-function savePlanQuestion(state,data,id,submit,{origin,keepAlignment} = {}) {
-  const question = state.questions.find(item => item.id === id);
-  const previous = question && (pendingRevision(question) ?? activeRevision(question));
-  const link = previous?.planLink || origin;
-  if (!link) return saveQuestion(state,data,id,submit);
-  const plan = findPlan(state,link.planId);
-  const topic = plan?.topics.find(item => item.id === link.topicId);
-  if (!topic) throw Error('ไม่พบหัวข้อในแผน กรุณากลับไปเปิดแผนเดิม');
-  const linked = linkedQuestion(state,plan.id,topic.id);
-  if (linked && linked.id !== id) throw Error('หัวข้อนี้มีข้อสอบ ' + linked.id + ' แล้ว กรุณาเปิดข้อเดิม');
-  const material = previous && (previous.stem !== data.stem.trim() || previous.answer !== data.answer ||
-    previous.choices.some((choice,i) => choice !== data.choices[i]?.trim()));
-  const aligned = data.clo === topic.clo && Boolean(keepAlignment || (!material && previous?.planLink?.aligned));
-  const item = saveQuestion(state,data,id,submit);
-  pendingRevision(item).planLink = {
-    planId:plan.id,topicId:topic.id,planTitle:plan.title,topicTitle:topic.title,source:topic.source,aligned
-  };
-  return item;
-}
-
-function planScope(state,value) {
-  if (value === 'cohort') return {kind:'cohort'};
-  return state.students.some(student => student.id === value) ? {kind:'learner',studentId:value} : null;
-}
-
-const adjustmentFor = (plan,topicId,scope) =>
-  plan.adjustments.find(item => item.topicId === topicId && item.scope === scope);
-
-function savePlanAdjustment(state,planId,topicId,scope,action,activity) {
-  const plan = findPlan(state,planId);
-  if (!plan?.topics.some(topic => topic.id === topicId) || !planScope(state,scope) ||
-    !['accept','edit','keep'].includes(action) || activity.length > 3500 || (action !== 'keep' && !activity.trim()))
-    throw Error('ตรวจหัวข้อ ขอบเขต และข้อความกิจกรรมก่อนบันทึก (ไม่เกิน 3,500 ตัวอักษร)');
-  const existing = adjustmentFor(plan,topicId,scope);
-  const next = {topicId,scope,action,activity:activity.trim()};
-  if (existing) Object.assign(existing,next);
-  else plan.adjustments.push(next);
-  return next;
-}
-
-const adjustmentLabel = action => ({accept:'รับข้อเสนอ',edit:'แก้ก่อนใช้',keep:'คงเดิม'})[action] ?? 'ยังไม่ได้เลือก';
-
-function revisedPlanText(plan,scope) {
-  return [plan.title,'แผนปรับกิจกรรมการสอน · ' + (scope === 'cohort' ? 'ระดับกลุ่ม' : 'ระดับรายบุคคล'),
-    ...plan.topics.map(topic => {
-      const choice = adjustmentFor(plan,topic.id,scope);
-      return [topic.clo + ' | ' + topic.title, ...topic.conditions,
-        'การตัดสินใจของอาจารย์ — ' + adjustmentLabel(choice?.action),
-        ...((choice ? [choice.activity].filter(Boolean) : topic.activities).map(line => 'กิจกรรม — ' + line))
-      ].join('\n');
-    })
-  ].join('\n\n') + '\n';
-}
-
-return { storedPlans, findPlan, validPlanShelf, confirmTeachingPlan, linkedQuestion, planQuestionRefs, savePlanQuestion, planScope, adjustmentFor, savePlanAdjustment, adjustmentLabel, revisedPlanText };
-})();
-const module8 = (() => {
-const { STORAGE_KEY } = module2;
-const { createSeed, SEED_DATE } = module9;
-const { localizeSavedSeed } = module12;
-const { validPlanShelf } = module14;
-
-
-
-
-
-const BACKUP_KEY = STORAGE_KEY + '-last-good';
-const clone = value => JSON.parse(JSON.stringify(value));
-const pack = (state, generation) => JSON.stringify({ generation, state });
-const temporaryWarning = 'กำลังใช้งานชั่วคราว เบราว์เซอร์บันทึกการเปลี่ยนแปลงไม่ได้ ข้อมูลที่เพิ่งทำอาจหายเมื่อโหลดหน้าใหม่';
-const recoveryWarning = 'เปิดข้อมูลที่บันทึกไว้ไม่ได้ ข้อมูลเดิมยังอยู่ การเปลี่ยนแปลงในโหมดกู้คืนจะอยู่ชั่วคราว';
-
-function isState(state) {
-  if (![1,2].includes(state?.version) || !validPlanShelf(state.teachingPlans) || !Number.isSafeInteger(state.sequence) || !Number.isSafeInteger(state.questionNumber)
-    || !['questions','attempts','sessions','students'].every(key => Array.isArray(state[key]))
-    || !state.students.some(student => student?.id === 'S01' && typeof student.name === 'string')) return false;
-  const revisions = new Map();
-  for (const question of state.questions) {
-    if (!question?.id || !Array.isArray(question.revisions) ||
-      !question.revisions.every(item => item?.id && typeof item.stem === 'string' && Array.isArray(item.choices) && item.choices.length === 5)) return false;
-    const ids = new Set(question.revisions.map(item => item.id));
-    if ([question.activeRevisionId,question.workingRevisionId].some(id => id && !ids.has(id))) return false;
-    revisions.set(question.id, ids);
-  }
-  const validRef = item => revisions.get(item?.questionId)?.has(item.revisionId);
-  return state.attempts.every(item => validRef(item) && Number.isInteger(item.order)) &&
-    state.sessions.every(item => item?.responses && Array.isArray(item.items) && item.items.length &&
-      item.items.every(validRef) && Number.isInteger(item.index) && item.index >= 0 && item.index < item.items.length);
-}
-
-function migrate(state) {
-  if (state.version === 2) return state;
-  const seed = createSeed();
-  const seededIds = new Set(seed.attempts.map(item => item.id));
-  for (const attempt of state.attempts) attempt.dataOrigin = seededIds.has(attempt.id) ? 'SEED' : 'DEMO_INTERACTION';
-  // Preserve the exact revisions and option indices referenced by saved practice.
-  for (const question of state.questions) {
-    const baseline = seed.questions.find(item => item.id === question.id)?.revisions[0];
-    for (const revision of question.revisions) {
-      revision.dataOrigin = revision.updatedAt === SEED_DATE && baseline?.id === revision.id ? 'SEED' : 'DEMO_INTERACTION';
-      if (revision.source === 'AI mock · Simulated') revision.source = 'Predefined simulated AI';
-    }
-  }
-  const attempts = new Map(state.attempts.map(item => [item.id,item]));
-  for (const session of state.sessions) {
-    const last = session.items.length - 1;
-    const finalAttempt = attempts.get(session.responses[last]);
-    if (!session.completedAt && finalAttempt) session.completedAt = finalAttempt.at ?? session.startedAt;
-  }
-  state.version = 2;
-  return state;
-}
-
-function decode(raw) {
-  const parsed = JSON.parse(raw);
-  const enveloped = parsed && Object.hasOwn(parsed, 'generation');
-  const { generation, state } = enveloped ? parsed : { generation:0, state:parsed };
-  if (!Number.isSafeInteger(generation) || generation < 0 || !isState(state)) throw Error('อ่านข้อมูลสำรองชุดนี้ไม่ได้');
-  return { generation, state:localizeSavedSeed(migrate(state)) };
-}
-
-function openDemo(storage) {
-  return {
-    load() {
-      let raw;
-      try {
-        raw = storage.getItem(STORAGE_KEY);
-      } catch {
-        return {state:createSeed(), mode:'temporary', warning:temporaryWarning};
-      }
-      if (raw === null || raw === undefined) return {state:createSeed(), mode:'ready', generation:0, raw:null, warning:''};
-      try {
-        return { ...decode(raw), mode:'ready', raw, warning:'' };
-      } catch {
-        try {
-          const backup = storage.getItem(BACKUP_KEY);
-          return { ...decode(backup), mode:'recovery', warning:recoveryWarning };
-        } catch {
-          return {state:createSeed(), mode:'recovery', warning:recoveryWarning};
-        }
-      }
-    },
-    refresh(snapshot) {
-      if (snapshot.mode !== 'ready') return snapshot;
-      try {
-        const raw = storage.getItem(STORAGE_KEY) ?? null;
-        if (raw === null || raw === snapshot.raw) return snapshot;
-        const latest = this.load();
-        return latest.mode === 'ready' ? latest : snapshot;
-      } catch {
-        return snapshot;
-      }
-    },
-    backup(snapshot) {
-      if (snapshot.mode === 'recovery') {
-        const raw = storage.getItem(BACKUP_KEY);
-        decode(raw);
-        return raw;
-      }
-      return snapshot.raw ?? pack(snapshot.state, snapshot.generation ?? 0);
-    },
-    commit(snapshot, change, { reset = false } = {}) {
-      if (reset && snapshot.mode !== 'ready') return {snapshot, saved:false, blocked:'คืนค่าไม่ได้ เพราะต้องอ่านและบันทึกข้อมูลได้ก่อน ข้อมูลปัจจุบันยังอยู่'};
-      if (snapshot.mode === 'ready') {
-        try {
-          const current = storage.getItem(STORAGE_KEY) ?? null;
-          if (current !== snapshot.raw) {
-            return {snapshot:this.load(), saved:false, blocked:'ข้อมูลเปลี่ยนจากอีกแท็บ โหลดข้อมูลล่าสุดให้แล้ว กรุณาลองอีกครั้ง'};
-          }
-        } catch {
-          if (reset) return {snapshot,saved:false,blocked:'ตรวจสอบพื้นที่บันทึกไม่ได้ ข้อมูลปัจจุบันยังอยู่'};
-          return this.commit({...snapshot,mode:'temporary',warning:temporaryWarning},change);
-        }
-      }
-      const draft = clone(snapshot.state);
-      const result = change(draft);
-      if (result === false) return {snapshot, saved:false, result};
-      const state = reset ? createSeed() : draft;
-      if (snapshot.mode !== 'ready') return {snapshot:{...snapshot,state}, result, saved:false};
-      const generation = snapshot.generation + 1;
-      const raw = pack(state,generation);
-      try {
-        if (reset || snapshot.raw !== null) storage.setItem(BACKUP_KEY, this.backup(snapshot));
-        if ((storage.getItem(STORAGE_KEY) ?? null) !== snapshot.raw) {
-          return {snapshot:this.load(), saved:false, blocked:'ข้อมูลเปลี่ยนจากอีกแท็บ โหลดข้อมูลล่าสุดให้แล้ว กรุณาลองอีกครั้ง'};
-        }
-        storage.setItem(STORAGE_KEY,raw);
-        return {snapshot:{state,generation,raw,mode:'ready',warning:''}, result, saved:true};
-      } catch {
-        return reset
-          ? {snapshot, saved:false, blocked:'บันทึกสำเนาหรือข้อมูลตั้งต้นไม่ได้ ข้อมูลปัจจุบันยังอยู่'}
-          : {snapshot:{...snapshot,state,mode:'temporary',warning:temporaryWarning}, result, saved:false};
-      }
-    }
-  };
-}
-
-return { BACKUP_KEY, openDemo };
-})();
-const module16 = (() => {
-const { skillTag } = module1;
-const { DEMO_STUDENT, SIMULATION_NOTICE } = module2;
-const { activeRevision, currentSession, findRevision, mastery, practiceItems, recommend, sessionStats } = module5;
-const { badge, button, cardHead, cloChip, empty, esc, findClo, heading, icon, letter, pct, routeLink, subjectArt } = module6;
-
-
-
-
-
-function practiceLabel(mode = 'daily', clo) {
-  const name = findClo(clo)?.name;
-  if (mode === 'retry') return 'ฝึกซ้ำหนึ่งข้อ';
-  if (mode === 'level') return name ? 'ฝึกตามระดับ · ' + name : 'ฝึกตามระดับโจทย์';
-  if (mode === 'review') return name ? 'ทบทวน · ' + name : 'ทบทวนคำตอบ';
-  return mode === 'clo' ? 'ฝึก · ' + name : 'ฝึกทำโจทย์';
-}
-
-function priorBadge(prior) {
-  const labels = { new:['ข้อใหม่','teal'], incorrect:['ครั้งก่อนตอบไม่ถูก','amber'], correct:['เคยตอบถูก','blue'] };
-  const entry = labels[prior];
-  return entry ? badge(...entry) : '';
-}
-
-const notice = () => `<p class="simulation-caption">${esc(SIMULATION_NOTICE)}</p>`;
-const olderRevision = revision => revision.status === 'superseded'
-  ? '<p class="simulation-caption"><strong>ข้อสอบฉบับก่อนหน้า</strong> เก็บโจทย์และคำอธิบายไว้ในประวัติ และไม่นำมาคิดคะแนนปัจจุบัน</p>' : '';
-
-function progressText(session,total) {
-  const sent = session ? Object.keys(session.responses).length : 0;
-  const skipped = session?.skipped?.length ?? 0;
-  return 'ส่งคำตอบแล้ว ' + sent + '/' + total + ' ข้อ' + (skipped ? ' · ข้าม ' + skipped + ' ข้อ' : '');
-}
-
-function progressTrail(session,total) {
-  return `<ol class="step-trail" aria-hidden="true">${Array.from({length:total},(_,index) => {
-    const answered = session && Object.hasOwn(session.responses,index);
-    const skipped = session?.skipped?.includes(index);
-    const step = answered ? ' done' : skipped ? ' skipped' : '';
-    return `<li class="step${step}">${answered ? icon('check',16) : skipped ? '–' : index + 1}</li>`;
-  }).join('')}</ol>`;
-}
-
-function options(revision,submission,selection) {
-  return '<fieldset class="option-list"><legend class="sr-only">เลือกคำตอบหนึ่งข้อ</legend>' + revision.choices.map((choice,index) => {
-    const correct = submission && index === revision.answer;
-    const incorrect = submission && submission.answer === index && !submission.correct;
-    const result = correct ? 'คำตอบที่ถูก' : incorrect ? 'คำตอบที่เลือก' : '';
-    return `<label class="choice${correct ? ' correct' : incorrect ? ' incorrect' : ''}"><input type="radio" name="choice" value="${index}"${submission ? ' disabled' : ''}${(submission?.answer ?? selection) === index ? ' checked' : ''}><span class="letter">${letter(index)}</span><span>${esc(choice)}</span>${result ? `<span class="option-result">${icon(correct ? 'check' : 'close',18)}<span>${result}</span></span>` : ''}</label>`;
-  }).join('') + '</fieldset>';
-}
-
-function setScore(state,session) {
-  const result = sessionStats(state,session);
-  const label = result.assessed ? 'ตอบถูก ' + result.correct + ' จาก ' + result.assessed + ' ข้อที่ส่ง' : 'ยังไม่มีคำตอบสำหรับประเมินผล';
-  return `<strong>${label}</strong> <span class="muted">· ${pct(result.percent,'N/A')}${result.skipped ? ' · ข้าม ' + result.skipped + ' ข้อ' : ''}</span>`;
-}
-
-function retryButton(state,questionId) {
-  const question = state.questions.find(item => item.id === questionId);
-  return question && activeRevision(question)?.status === 'approved'
-    ? button('ฝึกข้อนี้อีกครั้ง','retry-question','btn secondary','',questionId) : '';
-}
-
-function historyAnswers(state,session,firstMiss = -1,showRetry = true) {
-  const attempts = new Map(state.attempts.filter(item => item.sessionId === session.id).map(item => [item.id,item]));
-  return session.items.map((ref,index) => {
-    const revision = findRevision(state,ref);
-    const attempt = attempts.get(session.responses[index]);
-    if (!attempt && !session.skipped?.includes(index)) return '';
-    const result = attempt ? badge(attempt.correct ? 'ตอบถูก' : 'ยังไม่ถูก',attempt.correct ? 'teal' : 'amber') : badge('ข้ามข้อนี้');
-    return `<div class="history-answer"><div class="question-meta">${cloChip(revision.clo)}${skillTag(revision)}<span>ข้อ ${index + 1}</span>${result}</div>
-      <p class="question-stem"${firstMiss === index ? ' tabindex="-1" data-first-missed' : ''}>${esc(revision.stem)}</p>
-      ${attempt ? `<p><strong>คำตอบที่เลือก</strong> ${letter(attempt.answer)}. ${esc(revision.choices[attempt.answer])}</p>` : ''}
-      <p><strong>คำตอบที่ถูก</strong> ${letter(revision.answer)}. ${esc(revision.choices[revision.answer])}</p><p>${esc(revision.rationale)}</p>${olderRevision(revision)}
-      ${attempt && showRetry ? retryButton(state,ref.questionId) : ''}</div>`;
-  }).join('');
-}
-
-function resultView(state,closed) {
-  const stats = mastery(state,[DEMO_STUDENT]);
-  const score = sessionStats(state,closed);
-  const next = recommend(state,DEMO_STUDENT);
-  const total = closed.items.length;
-  const completedAll = !closed.endedEarly && total > 0 && score.assessed === total;
-  const isRetry = closed.mode === 'retry';
-  const celebrated = completedAll && !isRetry;
-  const title = completedAll ? (isRetry ? 'จบการฝึกซ้ำหนึ่งข้อแล้ว' : 'ส่งคำตอบครบทุกข้อแล้ว') : closed.endedEarly ? 'หยุดฝึกกลางชุด' : 'จบชุดฝึกแล้ว';
-  const incorrect = new Set(state.attempts.filter(item => item.sessionId === closed.id && !item.correct).map(item => item.id));
-  const firstMiss = closed.items.findIndex((_,index) => incorrect.has(closed.responses[index]));
-  return `<section class="result-card${celebrated ? ' celebrated' : ''}"><div class="result-content">
-    <h2>${title}</h2>
-    ${completedAll ? (score.correct ? '<p>ขอบคุณที่ตั้งใจฝึกทีละข้อ</p>' : '<p>ลองอ่านคำอธิบายก่อนฝึกครั้งต่อไป</p>')
-      : `<p>ส่งคำตอบ ${score.assessed}/${total} ข้อ${score.skipped ? ' · ข้าม ' + score.skipped + ' ข้อ' : ''}</p>`}
-    <dl class="result-facts"><div><dt>ผลการฝึกชุดนี้</dt><dd>${score.assessed ? `<strong>${pct(score.percent)}</strong><span>ถูก ${score.correct}/${score.assessed} ข้อ</span>`
-    : '<span>ยังไม่มีคำตอบสำหรับประเมินผล</span><strong>N/A</strong>'}</dd></div>
-    <div><dt>คะแนนความเข้าใจ (Mastery)</dt><dd><strong>${pct(stats.percent)}</strong>${stats.assessed ? `<span>ถูกล่าสุด ${stats.correct}/${stats.assessed} ข้อ</span>` : ''}
-    <small>นับคำตอบล่าสุดของแต่ละข้อที่ประเมินแล้วในฉบับปัจจุบัน</small></dd></div></dl>
-    <p class="result-recommend">${next.forCoverage ? 'ลองข้อที่ยังไม่ได้ประเมินในหัวข้อ' : 'หัวข้อที่แนะนำให้ฝึกคือ'} <strong>${esc(next.name)}</strong></p>
-    <div class="actions">${firstMiss === -1 ? '' : button('ทบทวนข้อที่พลาด','review-mistake','btn secondary','down')}${isRetry && score.assessed ? retryButton(state,closed.items[0].questionId) : ''}${routeLink('student','mastery','ดูผลการเรียน','btn primary','arrow')}${routeLink('student','practice','กลับไปฝึกโจทย์')}</div></div>
-    ${celebrated ? subjectArt('celebration','celebration-art') : ''}</section>
-    <section class="summary-review">${cardHead('ทบทวนคำตอบชุดนี้')}${notice()}
-    ${historyAnswers(state,closed,firstMiss,!isRetry) || '<p class="muted">ชุดนี้ยังไม่มีข้อที่ส่งคำตอบหรือข้ามไว้</p>'}</section>`;
-}
-
-function studentPractice(state,resultId,finalFeedback) {
-  const closed = state.sessions.find(item => item.id === resultId && item.studentId === DEMO_STUDENT && item.completedAt);
-  const session = closed ?? currentSession(state,DEMO_STUDENT);
-  const title = heading(practiceLabel(session?.mode,session?.clo));
-  if (closed && !finalFeedback) return title + resultView(state,closed);
-  if (!session) {
-    const items = practiceItems(state,DEMO_STUDENT);
-    const first = items[0];
-    if (!first) return title + empty('ยังไม่มีโจทย์ให้ฝึก','โจทย์จะพร้อมฝึกเมื่ออาจารย์อนุมัติแล้ว');
-    const revision = findRevision(state,first);
-    return title + `<section class="live-practice"><div class="practice-intro"><div>
-      ${cardHead('ลองอ่านข้อแรก',items.length + ' ข้อ · ทุก CLO')}${notice()}
-      <div class="question-meta">${cloChip(revision.clo)}${skillTag(revision)}${priorBadge(first.prior)}</div></div>${subjectArt(findClo(revision.clo).art)}</div>
-      <p class="question-stem">${esc(revision.stem)}</p><form data-form="preview" data-revision="${esc(first.revisionId)}">
-      ${options(revision)}<div class="form-error" data-error role="alert"></div>
-      <button class="btn primary" type="submit">เริ่มฝึกวันนี้ ${icon('arrow',17)}</button></form></section>`;
-  }
-  const ref = session.items[session.index];
-  const revision = findRevision(state,ref);
-  const attempt = state.attempts.find(item => item.id === session.responses[session.index]);
-  if (closed && !attempt) return studentPractice(state,resultId,false);
-  const atEnd = session.index === session.items.length - 1;
-  const retry = !closed && session.mode && session.mode !== 'daily'
-    ? button('เริ่มชุดฝึกวันนี้','start','btn secondary') : '';
-  return title + `<section class="live-practice">
-    <div class="practice-intro"><div><div class="question-meta">${cloChip(revision.clo)}${skillTag(revision)}${priorBadge(ref.prior)}</div>
-    <h2 tabindex="-1" data-step>ข้อ ${session.index + 1} จาก ${session.items.length}</h2>
-    <p class="muted">${progressText(session,session.items.length)}</p>${progressTrail(session,session.items.length)}</div>
-    ${subjectArt(findClo(revision.clo).art)}</div>
-    ${notice()}${olderRevision(revision)}<p id="live-stem" class="question-stem">${esc(revision.stem)}</p>
-    <form data-form="answer" data-id="${esc(session.id)}" data-index="${session.index}" aria-labelledby="live-stem">${options(revision,attempt,session.selection)}
-    ${attempt ? `<div class="answer-review" data-answer-review><div class="feedback ${attempt.correct ? 'teal' : 'amber'}" tabindex="-1" data-feedback><strong>
-      ${icon(attempt.correct ? 'check' : 'info',20)}<span>${attempt.correct ? 'ตอบถูกต้อง' : 'ยังไม่ถูก · <span class="answer-key">เฉลยข้อ ' + letter(revision.answer) + '</span>'}</span>
-      </strong><p>${esc(revision.rationale)}</p></div><div class="actions practice-actions">
-      ${closed ? routeLink('student','practice/' + closed.id,'ดูสรุปผล','btn primary','arrow') : button('ข้อถัดไป','advance','btn primary','arrow',session.id + ':' + session.index)}
-      ${routeLink('student','journey','ดูเส้นทางการเรียนรู้','btn quiet')}${retry}</div></div>` :
-      `<div class="form-error" data-error role="alert"></div><div class="actions practice-actions"><button class="btn primary" type="submit">ส่งคำตอบ</button>
-      ${button(atEnd ? 'ข้ามข้อนี้และดูสรุปผล' : 'ข้ามข้อนี้','skip','btn secondary','',session.id + ':' + session.index)}
-      ${routeLink('student','journey','พักไว้แล้วดูเส้นทาง','btn quiet')}${retry}</div>`}</form></section>`;
-}
-
-return { practiceLabel, progressText, progressTrail, setScore, historyAnswers, studentPractice };
-})();
-const module15 = (() => {
-const { skillPanel, skillShortcut } = module1;
-const { CLOS, COURSE, COURSE_CODE, DEMO_STUDENT, THRESHOLDS, studentName } = module2;
-const { currentSession, mastery, practiceItems, recommend } = module5;
-const { historyAnswers, practiceLabel, progressText, progressTrail, setScore } = module16;
-const { badge, button, cardHead, cloChip, demoStudent, empty, esc, formatDate, heading, icon, masteryBadge, pct, routeLink, subjectArt } = module6;
-
-
-
-
-
-
-const campusDay = new Intl.DateTimeFormat('en-CA', {
-  year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Bangkok'
-});
-
-function dailyProgress(state,active,nextLength,now = new Date()) {
-  const latest = (active?.mode === 'retry' ? null : active) ?? state.sessions.filter(session =>
-    session.studentId === DEMO_STUDENT && session.mode !== 'retry' && Number.isFinite(Date.parse(session.completedAt))
-    && campusDay.format(new Date(session.completedAt)) === campusDay.format(now)
-  ).reverse().sort((a,b) => Date.parse(b.completedAt) - Date.parse(a.completedAt))[0];
-  return {
-    session: latest,
-    total: latest?.items.length ?? nextLength,
-    answered: latest ? Object.keys(latest.responses).length : 0
-  };
-}
-
-function overallCard(stats) {
-  const value = stats.percent ?? 0;
-  const display = pct(stats.percent,'—');
-  return `<section class="overall-card">${cardHead('คะแนนความเข้าใจ (Mastery)','จากข้อสอบฉบับปัจจุบัน')}
-    <div class="overall-body"><div class="donut"><svg aria-hidden="true" viewBox="0 0 120 120"><circle cx="60" cy="60" r="51" fill="none" stroke="var(--track)" stroke-width="8"/>
-    ${value > 0 ? `<circle cx="60" cy="60" r="51" fill="none" stroke="var(--teal)" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="${value} 100" transform="rotate(-90 60 60)"/>` : ''}
-    </svg><div><strong class="metric${display.length >= 6 ? ' metric-wide' : ''}">${display}</strong><span>${stats.percent === null ? 'ยังไม่ประเมิน' : 'คะแนนรวม'}</span></div></div>
-    <div class="overall-detail">${masteryBadge(stats.percent)}<p>ตอบถูก <strong>${stats.correct} / ${stats.assessed}</strong> ข้อ</p>
-    <small>ความครอบคลุมการประเมิน ${stats.assessed} / ${stats.available} ข้อ</small><small>ส่งคำตอบทั้งหมด ${stats.attempts} ครั้ง</small></div></div></section>`;
-}
-
-function outcomeTrack(clo) {
-  return `<div class="outcome-track" aria-hidden="true"><span class="${clo.color}" style="width:${clo.percent ?? 0}%"></span></div>`;
-}
-
-function outcomeBars(stats) {
-  return `<div class="outcome-bars">${stats.byClo.map(clo =>
-    `<div class="outcome"><div class="outcome-head"><strong>${esc(clo.id)} · ${esc(clo.name)}</strong><strong>${pct(clo.percent)}</strong></div>
-    ${outcomeTrack(clo)}<small>ตอบถูก ${clo.correct} / ${clo.assessed} · ประเมินแล้ว ${clo.assessed} / ${clo.available} ข้อ</small></div>`
-  ).join('')}</div>`;
-}
-
-function topicCards(stats,focus) {
-  return `<div class="topic-grid">${stats.byClo.map(clo => `<article class="topic-card surface-${clo.color}">
-    <div class="topic-copy"><div class="topic-meta">${cloChip(clo.id)}${clo.id === focus.id ? badge('แนะนำให้ฝึก','recommend') : ''}</div>
-    <h3>${esc(clo.name)}</h3><p>${esc(clo.focus)}</p></div>${subjectArt(clo.art,'topic-art')}
-    ${button('ฝึกหัวข้อนี้','start-clo','btn secondary topic-action','arrow',clo.id)}</article>`).join('')}</div>`;
-}
-
-function studentDashboard(state) {
-  const student = demoStudent(state);
-  const active = currentSession(state,DEMO_STUDENT);
-  const stats = mastery(state,[DEMO_STUDENT]);
-  const items = practiceItems(state,DEMO_STUDENT);
-  const next = recommend(state,DEMO_STUDENT);
-  const tally = dailyProgress(state,active,items.length);
-  const size = active?.items.length ?? items.length;
-  const reason = next.forCoverage ? 'ลองข้อที่ยังไม่ได้ประเมินในหัวข้อแนะนำ' :
-    next.percent === null ? 'เริ่มจากหัวข้อที่ยังไม่เคยทำ' : 'ลองหัวข้อที่มีป้ายแนะนำ';
-  const finishedToday = !active && tally.session?.completedAt && !tally.session.endedEarly;
-  const action = active ? routeLink('student','practice','ฝึกต่อ','btn primary hero-action','arrow')
-    : items.length ? button(finishedToday ? 'ฝึกอีกชุด' : 'เริ่มฝึกวันนี้','start','btn primary hero-action','arrow') : '';
-  const progress = tally.total ? progressText(tally.session,tally.total) : 'เมื่อมีโจทย์ใหม่ จะเริ่มฝึกได้ที่นี่';
-  const newSet = finishedToday ? 'พร้อมฝึกต่ออีก ' : 'ฝึกเภสัชบำบัด ';
-  const resume = active && (Object.hasOwn(active.responses,active.index) ? 'กลับไปดูคำอธิบายข้อที่ ' : 'ทำต่อจากข้อที่ ') + (active.index + 1);
-  return `<section class="campus-hero"><div class="hero-inner container">
-    <div class="hero-copy"><p class="course-line">${esc(COURSE_CODE)} <span>·</span> ${esc(COURSE)}</p>
-    <p class="greeting">สวัสดี ${esc(studentName(student))}</p><h1>เข้าใจมากขึ้น<br><span>ทีละข้อ</span></h1>
-    <p class="hero-descrip">${active ? resume : size ? newSet + size + ' ข้อ พร้อมคำอธิบายทุกข้อ' : 'โจทย์จะพร้อมฝึกเมื่ออาจารย์อนุมัติแล้ว'}</p>
-    ${action}</div><div class="hero-visual"><span class="sky-spark" aria-hidden="true">✦</span>
-    <img width="1706" height="922" src="./campus.webp" alt="นักศึกษาเภสัชศาสตร์กับนากใส่แว่นอ่านหนังสือในสวนมหาวิทยาลัย">
-    </div></div></section>
-    <section class="today-strip container" aria-labelledby="today-heading"><div><h2 id="today-heading">ก้าวเล็ก ๆ วันนี้</h2>
-    <p>${progress}</p></div>${progressTrail(tally.session,tally.total)}</section>
-    <section class="topic-section container" aria-labelledby="topics-heading"><div class="section-lead"><h2 id="topics-heading">เลือกหัวข้อที่อยากฝึก</h2>
-    <p>${reason}</p></div>${topicCards(stats,next)}</section>
-    <section class="dashboard-insights container" aria-label="ผลการเรียนโดยรวม">${overallCard(stats)}
-    <div>${cardHead('ความเข้าใจราย CLO','',routeLink('student','mastery','ดูผลการเรียน','btn quiet','chevron'))}${outcomeBars(stats)}</div></section>`;
-}
-
-function studentJourney(state) {
-  const sessions = state.sessions.filter(item => item.studentId === DEMO_STUDENT).reverse();
-  const sampleSets = new Set(state.attempts.filter(item => item.dataOrigin === 'SEED').map(item => item.sessionId));
-  return heading('เส้นทางการเรียนรู้','กลับไปทบทวนคำตอบ แล้วค่อย ๆ ต่อจากสิ่งที่เข้าใจแล้ว') +
-    `<section class="journey-review"><div>${cardHead('ทบทวนจากข้อที่เคยตอบ','เลือกได้จากข้อสอบฉบับปัจจุบันที่เคยลองทำ')}</div>
-      <form class="actions" data-form="review-practice"><label><span class="sr-only">เลือกหัวข้อที่จะทบทวน</span><select name="clo"><option value="">ทุกหัวข้อ</option>
-      ${CLOS.map(clo => `<option value="${esc(clo.id)}">${esc(clo.id + ' · ' + clo.name)}</option>`).join('')}</select></label>
-      <button class="btn primary" type="submit">เริ่มทบทวน</button><div class="form-error" data-error role="alert"></div></form></section>
-    <section class="journey-history">${cardHead('บันทึกการฝึก',sessions.length + ' ชุด')}
-      ${sessions.length ? `<div class="history-list">${sessions.map(session => {
-        const label = session.endedEarly ? 'จบก่อนครบ' : session.completedAt ? 'จบชุดแล้ว' : 'ฝึกอยู่';
-        return `<details class="history-item" id="history-${esc(session.id)}"><summary><span class="tile ${session.completedAt ? 'teal' : 'blue'}">
-          ${icon(session.completedAt ? 'check' : 'clock',19)}</span><span class="history-title"><strong>${esc(practiceLabel(session.mode,session.clo))}</strong>
-          <small>${sampleSets.has(session.id) ? 'ตัวอย่าง' : 'ชุดที่คุณลองทำ'} · <time datetime="${esc(session.startedAt)}">${formatDate(session.startedAt)}</time> · ส่ง ${Object.keys(session.responses).length} / ${session.items.length} ข้อ</small></span>
-          ${badge(label,session.endedEarly ? 'amber' : session.completedAt ? 'teal' : 'blue')}<span class="history-chevron">${icon('down',17)}</span></summary>
-          <div class="history-details">${session.completedAt ? `<p class="history-score">${setScore(state,session)}</p>${routeLink('student','practice/' + session.id,'ดูสรุปผล')}`
-            : routeLink('student','practice','ฝึกต่อ','btn primary','arrow')}
-          ${historyAnswers(state,session) || '<p class="muted">ชุดนี้ยังไม่มีข้อที่ส่งคำตอบหรือข้ามไว้</p>'}</div></details>`;
-      }).join('')}</div>` : empty('ยังไม่มีบันทึกการฝึก','เมื่อเริ่มทำโจทย์ ชุดฝึกจะปรากฏที่นี่',routeLink('student','practice','ไปฝึกทำโจทย์','btn primary'))}</section>`;
-}
-
-function studentMastery(state,skillFilters) {
-  const stats = mastery(state,[DEMO_STUDENT]);
-  const next = recommend(state,DEMO_STUDENT);
-  return heading('ผลการเรียน','ดูภาพรวมของสิ่งที่เข้าใจและเลือกหัวข้อที่จะฝึกต่อ',skillShortcut()) +
-    `<div class="mastery-grid">${overallCard(stats)}<section class="mastery-method">${cardHead('คะแนนนี้มาจากอะไร')}
-    <p>นับคำตอบล่าสุดของแต่ละข้อในฉบับปัจจุบัน ความครอบคลุมบอกว่าประเมินไปกี่ข้อ ส่วนจำนวนครั้งรวมการตอบซ้ำและข้อสอบฉบับก่อนหน้า</p>
-    <div class="legend">${badge('ต่ำกว่า ' + THRESHOLDS.developing + '% · ลองฝึกเพิ่ม','amber')}${badge(THRESHOLDS.developing + ' ถึงต่ำกว่า ' + THRESHOLDS.proficient + '% · กำลังพัฒนา','blue')}${badge(THRESHOLDS.proficient + '% ขึ้นไป · เข้าใจดี','teal')}</div>
-    <p class="simulation-caption">เกณฑ์สำหรับข้อมูลจำลอง</p></section></div>
-    <section class="mastery-subjects">${cardHead('ความเข้าใจราย CLO')}<div class="mastery-outcomes">${stats.byClo.map(clo => 
-      `<article class="mastery-outcome surface-${clo.color}"><div class="outcome-cover">${subjectArt(clo.art)}<div><div class="topic-meta">
-      ${cloChip(clo.id)}${clo.id === next.id ? badge(next.forCoverage ? 'ลองข้อที่ยังไม่เคยทำ' : 'แนะนำให้ฝึก','recommend') : ''}</div><h3>${esc(clo.name)}</h3></div></div>
-      <div class="mastery-score"><strong class="metric">${pct(clo.percent,'—')}</strong>${masteryBadge(clo.percent)}</div>${outcomeTrack(clo)}
-      <p>ตอบถูก ${clo.correct} / ${clo.assessed} · ประเมินแล้ว ${clo.assessed} / ${clo.available} ข้อ</p>
-      ${button('ฝึกหัวข้อนี้','start-clo','btn secondary','arrow',clo.id)}</article>`).join('')}</div></section>` +
-    skillPanel(state,[DEMO_STUDENT],'student',skillFilters);
-}
-
-return { dailyProgress, studentDashboard, studentJourney, studentMastery };
-})();
-const module17 = (() => {
-const { matchesQuestionScope } = module3;
-const { skillOptions, skillPanel, skillShortcut, skillTag } = module1;
-const { CLOS, COURSE, DEMO_STUDENT, studentName } = module2;
-const { learnerHistory, mastery, recommend } = module5;
-const { analysisNav, badge, button, cloChip, empty, esc, heading, icon, letter, pct, routeLink, subjectArt } = module6;
-
-
-
-
-
-
-const HISTORY_PAGE_SIZE = 12;
-const orderedStudents = state => [...state.students].sort((a,b) => a.id.localeCompare(b.id,'en',{numeric:true}));
-const learnerLabel = student => studentName(student) + ' · ' + student.id;
-const searchKey = text => text.trim().normalize('NFC').toLocaleLowerCase('th-TH');
-const correctCount = stats => 'ถูกล่าสุด ' + stats.correct + '/' + stats.assessed + ' ข้อ';
-const assessedCount = stats => 'ประเมินแล้ว ' + stats.assessed + '/' + stats.available + ' ข้อ';
-const coverage = stats => pct(stats.available ? stats.assessed / stats.available * 100 : null,'ไม่มีข้อที่อนุมัติ');
-
-function learnerRoster(state,search) {
-  const query = searchKey(search);
-  const students = orderedStudents(state).filter(student => searchKey(learnerLabel(student)).includes(query));
-  return {
-    count:'พบ ' + students.length + ' จาก ' + state.students.length + ' คน',
-    html:students.length ? `<ul class="learner-roster">${students.map(student => {
-      const stats = mastery(state,[student.id]);
-      return `<li class="roster-row"><div class="roster-name"><span class="avatar">${icon('user',20)}</span>
-        <div><strong>${esc(studentName(student))}</strong><small>${esc(student.id)}</small></div></div>
-        <dl class="roster-stats"><div><dt>คะแนนความเข้าใจ</dt><dd><strong>${pct(stats.percent)}</strong><small>${correctCount(stats)}</small></dd></div>
-        <div><dt>ความครอบคลุม</dt><dd><strong>${coverage(stats)}</strong><small>${assessedCount(stats)}</small></dd></div>
-        <div><dt>ครั้งที่ส่ง</dt><dd><strong>${stats.attempts}</strong></dd></div></dl>
-        <a class="btn secondary roster-link" href="#faculty/learners/${encodeURIComponent(student.id)}"
-          aria-label="${esc('ดูผลของ ' + learnerLabel(student))}">ดูผล ${icon('chevron',16)}</a></li>`;
-    }).join('')}</ul>` : empty('ไม่พบผู้เรียน','ลองค้นชื่อสมมติ รหัสผู้เรียน หรือล้างตัวกรอง')
-  };
-}
-
-function facultyLearners(state,search) {
-  const roster = learnerRoster(state,search);
-  return heading('ผลรายบุคคล','ดูคำตอบและความก้าวหน้าของผู้เรียนจำลอง หน้าฝึกของนักศึกษาใช้รหัส ' + DEMO_STUDENT) +
-    analysisNav('learners') + `<section class="card roster-card" aria-labelledby="roster-heading">
-      <h2 id="roster-heading">รายชื่อผู้เรียนจำลอง</h2><div class="learner-controls">
-      <label class="search-label"><span class="sr-only">ค้นหาผู้เรียนตามชื่อหรือรหัส</span>${icon('search',18)}
-        <input id="learner-search" type="search" placeholder="ค้นชื่อหรือรหัส เช่น S01" value="${esc(search)}"></label>
-      ${button('ล้างตัวกรอง','clear-learners','btn quiet')}</div>
-      <p class="results-count" id="learner-count" role="status" aria-atomic="true">${roster.count}</p>
-      <div id="learner-results">${roster.html}</div></section>`;
-}
-
-const standings = {
-  current:['ล่าสุดที่ใช้คิดคะแนน','teal'],
-  repeat:['คำตอบก่อนหน้าในฉบับเดียวกัน','neutral'],
-  retired:['ข้อสอบฉบับเดิม · ไม่นับคะแนน','violet']
-};
-
-const submissionDate = new Intl.DateTimeFormat('th-TH',{
-  day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Bangkok'
-});
-
-function submittedAt(value) {
-  return Number.isFinite(Date.parse(value))
-    ? `<time datetime="${esc(value)}">${submissionDate.format(new Date(value))} น.</time>` : 'ไม่ระบุวันที่';
-}
-
-function filteredAttempts(state,studentId,filters) {
-  return learnerHistory(state,studentId).filter(({ attempt,revision,standing }) =>
-    (filters.scope !== 'missed' || (standing === 'current' && !attempt.correct)) &&
-    matchesQuestionScope(revision,filters) &&
-    (!filters.origin || (attempt.dataOrigin ?? 'DEMO_INTERACTION') === filters.origin));
-}
-
-function attemptRows(rows,offset = 0) {
-  return rows.slice(offset,offset + HISTORY_PAGE_SIZE).map(({ attempt,revision,standing },index) => {
-    const seed = attempt.dataOrigin === 'SEED';
-    return `<details class="learner-attempt" data-submission="${esc(attempt.id)}" data-standing="${standing}">
-      <summary data-attempt-index="${index + offset}"><span class="attempt-body">
-        <span class="attempt-meta">${cloChip(revision.clo)}${skillTag(revision)}<span>${esc(attempt.questionId)} · ฉบับ ${esc(revision.id)}</span></span>
-        <strong class="attempt-title">${esc(revision.title)}</strong>
-        <small class="attempt-date">${submittedAt(attempt.at)} · ${seed ? 'ตัวอย่างตั้งต้น' : 'กิจกรรมทดลอง'}</small>
-        <span class="attempt-badges"><span class="badge ${attempt.correct ? 'teal' : 'amber'}">
-          ${icon(attempt.correct ? 'check' : 'close',14)} ${attempt.correct ? 'ตอบถูก' : 'ตอบไม่ถูก'}</span>${badge(...standings[standing])}</span>
-      </span><span class="attempt-disclosure">${icon('down',18)}</span></summary>
-      <div class="attempt-explanation"><p class="question-stem">${esc(revision.stem)}</p>
-        <dl><div><dt>คำตอบที่เลือก</dt><dd>${letter(attempt.answer)}. ${esc(revision.choices[attempt.answer])}</dd></div>
-        <div><dt>เฉลย</dt><dd>${letter(revision.answer)}. ${esc(revision.choices[revision.answer])}</dd></div>
-        <div><dt>คำอธิบายเมื่อส่งคำตอบ</dt><dd>${esc(revision.rationale)}</dd></div></dl></div></details>`;
-  }).join('');
-}
-
-const attemptCount = (shown,total) => 'แสดง ' + Math.min(shown,total) + ' จาก ' + total + ' ครั้ง';
-const noAttempts = total => total
-  ? empty('ไม่พบคำตอบตามตัวกรอง','ลองเลือกดูคำตอบทั้งหมด หรือเปลี่ยนหัวข้อ ระดับโจทย์ หรือที่มาของข้อมูล')
-  : empty('ยังไม่มีประวัติการส่งคำตอบ','เมื่อมีการส่งคำตอบจริงในชุดฝึก ประวัติจะแสดงที่นี่');
-
-function historyPanel(state,student,filters,total) {
-  const rows = filteredAttempts(state,student.id,filters);
-  const option = (value,label,selected) => `<option value="${esc(value)}"${value === selected ? ' selected' : ''}>${esc(label)}</option>`;
-  return `<section class="card learner-history" aria-labelledby="attempt-heading">
-    <div class="card-head"><div><h2 id="attempt-heading" tabindex="-1">ประวัติการตอบ</h2>
-    <p>เปิดแต่ละข้อเพื่อดูโจทย์และเฉลยฉบับที่ใช้ตอนตอบ เรียงตามการส่งล่าสุดและแสดงเวลาไทย</p></div></div>
-    <div class="attempt-filters"><label>รายการ<select id="attempt-scope">${option('all','คำตอบทั้งหมด',filters.scope)}
-      ${option('missed','ข้อที่ยังตอบผิดล่าสุด',filters.scope)}</select></label>
-    <label>หัวข้อ<select id="attempt-clo">${option('','ทุก CLO',filters.clo)}
-      ${CLOS.map(clo => option(clo.id,clo.id,filters.clo)).join('')}</select></label>
-    <label>ระดับโจทย์<select id="attempt-skill">${skillOptions(filters.skillLevel,{empty:'ทุกระดับ',unclassified:true})}</select></label>
-    <label>ที่มา<select id="attempt-origin">${option('','ทุกกิจกรรม',filters.origin)}
-      ${option('SEED','ตัวอย่างตั้งต้น',filters.origin)}${option('DEMO_INTERACTION','กิจกรรมทดลอง',filters.origin)}</select></label></div>
-    <p class="results-count" id="attempt-count" role="status" aria-atomic="true">${attemptCount(HISTORY_PAGE_SIZE,rows.length)}</p>
-    <div class="attempt-list" id="attempt-list">${rows.length ? attemptRows(rows) : noAttempts(total)}</div>
-    <div class="attempt-more" id="attempt-more"${rows.length > HISTORY_PAGE_SIZE ? '' : ' hidden'}>
-      ${button('แสดงคำตอบเพิ่ม','more-attempts','btn secondary','down')}</div></section>`;
-}
-
-function cloResult(clo) {
-  return `<article class="mastery-outcome surface-${clo.color}"><div class="outcome-cover">${subjectArt(clo.art)}
-    <div>${cloChip(clo.id)}<h3>${esc(clo.name)}</h3></div></div>
-    <strong class="learner-clo-score">${pct(clo.percent)}</strong>
-    <span class="outcome-track" aria-hidden="true"><span class="${clo.color}" style="width:${clo.percent ?? 0}%"></span></span>
-    <p>${correctCount(clo)}</p><small>${assessedCount(clo)} · ${coverage(clo)}</small></article>`;
-}
-
-function facultyLearner(state,student,mode,filters,skillFilters) {
-  const back = routeLink('faculty','learners','กลับรายชื่อผู้เรียน','btn quiet');
-  const navigation = analysisNav('learners') + '<div class="learner-back">' + back + '</div>';
-  if (!student) return navigation + heading('ไม่พบผู้เรียน') +
-    `<div class="card">${empty('รหัสผู้เรียนไม่อยู่ในเดโมนี้','กลับไปเลือกรหัสจากรายชื่อผู้เรียนจำลอง')}</div>`;
-
-  const stats = mastery(state,[student.id]);
-  const next = recommend(state,student.id);
-  const missed = filteredAttempts(state,student.id,{scope:'missed'}).length;
-  const reason = next.available === 0 ? 'จะฝึกได้เมื่อมีข้อสอบอนุมัติในหัวข้อนี้'
-    : next.percent === null ? 'หัวข้อนี้ยังไม่มีคำตอบที่ใช้ประเมิน'
-    : next.forCoverage ? assessedCount(next) + ' ลองข้อที่ยังไม่ได้ประเมินเพื่อเพิ่มความครอบคลุม'
-    : 'ตอบถูกล่าสุด ' + next.correct + ' จาก ' + next.assessed + ' ข้อที่ประเมินในหัวข้อนี้';
-  const local = mode === 'ready' ? 'ผลฝึกเก็บในเบราว์เซอร์นี้เท่านั้น' : 'การเปลี่ยนแปลงรอบนี้อยู่ชั่วคราวในแท็บนี้';
-  const picker = `<form class="learner-switch" data-form="switch-learner"><label>สลับผู้เรียน
-    <select name="student" required>${orderedStudents(state).map(person =>
-      `<option value="${esc(person.id)}"${person.id === student.id ? ' selected' : ''}>${esc(learnerLabel(person))}</option>`).join('')}</select></label>
-    <button type="submit" class="btn secondary">ดูผล</button></form>`;
-  return navigation + heading(learnerLabel(student),'ผู้เรียนจำลองในรายวิชา' + COURSE,picker) +
-    `<section class="learner-summary" aria-labelledby="learner-summary-heading">
-    <h2 id="learner-summary-heading" class="sr-only">ภาพรวมผู้เรียน</h2><dl class="learner-facts">
-    <div><dt>คะแนนความเข้าใจ</dt><dd><strong>${pct(stats.percent)}</strong><small>${correctCount(stats)}</small></dd></div>
-    <div><dt>ความครอบคลุม</dt><dd><strong>${coverage(stats)}</strong><small>${assessedCount(stats)}</small></dd></div>
-    <div><dt>ส่งคำตอบทั้งหมด</dt><dd><strong>${stats.attempts} <span>ครั้ง</span></strong><small>รวมการตอบซ้ำและข้อสอบฉบับก่อนหน้า</small></dd></div></dl>
-    <p class="simulation-caption">${local} · หน้าฝึกของนักศึกษาใช้รหัส ${DEMO_STUDENT}</p><div class="learner-skill-shortcut">${skillShortcut()}</div></section>
-    <section class="learner-review" aria-labelledby="learner-review-heading"><span class="tile violet">${icon('book',21)}</span>
-      <div><h2 id="learner-review-heading">หัวข้อชวนทบทวน</h2><p><strong>${esc(next.name)}</strong></p><p>${esc(reason)}</p>
-        ${missed ? `<p>รวมทุก CLO ยังมี ${missed} ข้อที่ตอบผิดล่าสุด</p>` : stats.assessed ? '<p>ยังไม่มีข้อที่ตอบผิดในคำตอบล่าสุดของข้อสอบฉบับปัจจุบัน</p>' : ''}</div>
-      ${missed ? button('ดูข้อที่ยังตอบผิด','show-missed','btn secondary','down') : ''}</section>
-    <section class="learner-outcomes" aria-labelledby="learner-clo-heading"><h2 id="learner-clo-heading">ความเข้าใจราย CLO</h2>
-      <div class="mastery-outcomes">${stats.byClo.map(cloResult).join('')}</div></section>
-    ${skillPanel(state,[student.id],'learner',skillFilters)}${historyPanel(state,student,filters,stats.attempts)}`;
-}
-
-return { HISTORY_PAGE_SIZE, learnerRoster, facultyLearners, filteredAttempts, attemptRows, attemptCount, noAttempts, facultyLearner };
-})();
-const module20 = (() => {
 
 /*
 MinishLab / potion-multilingual-128M (Model2Vec). MIT, MinishLab contributors.
@@ -7801,8 +5905,6075 @@ dynamic:XIqglmmSmniOjwh8k3h4kAjdjh
 
 return { PLAN_PROFILES, PLAN_SCALE, PLAN_VOCAB };
 })();
+const module11 = (() => {
+
+// Fictional compounds, profiles, markers and decision rules.
+const reasoning = [
+  ['แยกลักษณะอาการเวียนศีรษะ',
+    'ผู้ใช้ SIM-A เล่าว่าเวียนศีรษะในช่วงบ่าย แบบฝึกหัดนี้แยกอาการเวียนศีรษะขณะลุกยืนออกจากอาการบ้านหมุนขณะอยู่นิ่ง คำถามใดช่วยแยกอาการสองแบบนี้ได้ดีที่สุด?',
+    ['SIM-A ช่วยให้อาการเดิมดีขึ้นไหม?', 'เวียนศีรษะตอนลุกยืน หรือรู้สึกเหมือนสิ่งรอบตัวหมุนตอนที่อยู่นิ่ง?', 'ใช้บริการร้านยานี้มานานแค่ไหน?', 'สะดวกคุยเรื่องยาผ่านข้อความมากกว่าไหม?', 'มารับ SIM-A ตอนกี่โมง?'], 1,
+    'คำถามนี้ช่วยแยกอาการที่เกิดขณะเปลี่ยนท่าทางออกจากความรู้สึกว่าสิ่งรอบตัวหมุนขณะอยู่นิ่ง ตามลักษณะอาการสองแบบที่โจทย์กำหนด'],
+  ['ตรวจสอบประวัติการใช้ยา',
+    'รายการยาระบุว่ายังใช้ SIM-C แต่ผู้รับบริการเล่าว่าเปลี่ยนไปใช้ SIM-D ตั้งแต่สัปดาห์ก่อน กติกาให้บันทึกสิ่งที่ผู้รับบริการรายงานว่าใช้และระบุข้อมูลที่ไม่ตรงกัน เภสัชกรควรบันทึกอย่างไร?',
+    ['บันทึกว่าผู้รับบริการรายงานว่าใช้ SIM-D และระบุว่า SIM-C เป็นข้อมูลที่ต้องตรวจสอบ', 'บันทึกว่า SIM-C เป็นยาตัวเดียวที่ใช้อยู่', 'ยืนยันว่าใช้ทั้งสองตัวอยู่', 'บันทึกว่าหยุด SIM-D เพราะไม่มีในรายการยา', 'ยังไม่บันทึกทั้งสองตัวจนกว่ารายการยาจะได้รับการอัปเดต'], 0,
+    'ควรบันทึกยาที่ผู้รับบริการรายงานว่าใช้อยู่ และระบุว่ารายการยาเดิมมีข้อมูลไม่ตรงกันเพื่อให้ตรวจสอบต่อ'],
+  ['เรียงเวลาเริ่มใช้และเกิดอาการ',
+    'โจทย์จำลองถามว่าอาการใหม่เกิดหลังใช้ SIM-E ครั้งแรกหรือไม่ ผู้รับบริการได้รับ SIM-E วันจันทร์ เริ่มใช้วันพุธ และเริ่มมีอาการวันอังคาร ลำดับเวลานี้บอกอะไร?',
+    ['อาการเกิดหลังใช้ครั้งแรกหนึ่งวัน', 'การได้รับ SIM-E วันจันทร์ยืนยันว่าเริ่มใช้ยาแล้ว', 'อาการเกิดพร้อมการใช้ครั้งแรก', 'อาการเกิดก่อนใช้ครั้งแรก', 'ลำดับเวลายืนยันว่า SIM-E เป็นสาเหตุของอาการ'], 3,
+    'ผู้รับบริการเริ่มใช้ SIM-E วันพุธ แต่อาการเริ่มวันอังคาร จึงเกิดก่อนใช้ครั้งแรกหนึ่งวัน'],
+  ['ประเมินอาการที่สงสัยว่าเกิดจากยา',
+    'ผู้รับบริการยังใช้ SIM-A เหมือนเดิมและเริ่ม SIM-B สามวันก่อนมาประเมิน อาการเกิดหลังใช้ SIM-B ครั้งแรกหนึ่งวันและตรงกับลักษณะอาการที่ระบุไว้ในแบบจำลอง กติกาให้ใช้ลำดับเวลาเป็นเบาะแส ข้อใดสรุปได้จากข้อมูลนี้?',
+    ['ยืนยันได้ว่า SIM-B เป็นสาเหตุ', 'น่าสงสัย SIM-A มากกว่าเพราะใช้มานานกว่า', 'สงสัย SIM-B ได้ แต่ยังยืนยันสาเหตุไม่ได้', 'เมื่ออาการตรงกับที่ระบุไว้ ลำดับเวลาก็ไม่สำคัญ', 'ตัด SIM-B ออกได้เพราะอาการไม่ได้เกิดขึ้นทันที'], 2,
+    'ทั้งช่วงเวลาที่เกิดอาการและลักษณะอาการทำให้น่าสงสัย SIM-B แต่ยังต้องพิจารณาคำอธิบายอื่น'],
+  ['สังเกตปฏิกิริยาระหว่างยา',
+    'แบบจำลองระบุปฏิกิริยาไว้หนึ่งอย่าง คือเมื่อใช้ SIM-F ร่วมกับ SIM-G ตัวชี้วัด H อาจสูงขึ้น ผู้รับบริการรายงานว่าใช้ทั้งสองตัวและพบว่า H สูงขึ้น เภสัชกรควรระบุประเด็นใดไว้ตรวจสอบ?',
+    ['ยืนยันว่า SIM-G ตัวเดียวทำให้เกิดปฏิกิริยา', 'ผู้รับบริการไม่ได้ใช้ SIM-F', 'SIM-F เกิดปฏิกิริยากับยาทุกตัวที่ใช้อยู่', 'มีเหตุให้ไม่นำตัวชี้วัด H มาพิจารณา', 'SIM-F กับ SIM-G อาจเกิดปฏิกิริยาระหว่างกัน'], 4,
+    'การใช้ SIM-F ร่วมกับ SIM-G และการเพิ่มขึ้นของตัวชี้วัด H สอดคล้องกับกติกาปฏิกิริยาระหว่างยาในแบบจำลอง จึงเป็นประเด็นที่ควรตรวจสอบ แต่ยังไม่ยืนยันสาเหตุ'],
+  ['แปลผลตัวชี้วัด J',
+    'ในโจทย์นี้ใช้ตัวชี้วัด J ประเมินการตอบสนอง โดยถือว่าถึงเกณฑ์เมื่อ J ลดลงอย่างน้อย 3 คะแนน หาก J ลดจาก 12 เหลือ 10 ควรแปลผลอย่างไร?',
+    ['ถึงเกณฑ์เพราะ J ลดลง', 'ยังไม่ถึงเกณฑ์เพราะ J ลดลง 2 คะแนน', 'ถึงเกณฑ์เพราะค่าล่าสุดเท่ากับ 10', 'การตอบสนองแย่ลงเพราะค่าการเปลี่ยนแปลงของ J เป็นลบ', 'ยังประเมินไม่ได้เพราะยังไม่มีการวัดครั้งที่สาม'], 1,
+    'J ลดลง 2 คะแนน แต่เกณฑ์สมมติกำหนดว่าต้องลดอย่างน้อย 3 คะแนน'],
+  ['ประเมินผลหลังใช้ยา',
+    'หลังใช้ SIM-H เป้าหมายในแบบจำลองคือให้อาการดีขึ้นและทำกิจวัตรได้ดีขึ้นด้วย ผลประเมินพบว่าอาการดีขึ้น แต่ความสามารถในการทำกิจวัตรเท่าเดิม ควรประเมินผลอย่างไร?',
+    ['ดีขึ้นบางส่วน แต่ยังไม่ถึงเป้าหมายรวม', 'ถึงเป้าหมายแล้วเพราะดีขึ้นหนึ่งด้าน', 'ถึงเป้าหมายแล้วเพราะทำกิจวัตรได้ไม่แย่ลง', 'ทั้งสองด้านไม่ดีขึ้น', 'ผลประเมินอาการใช้ไม่ได้เพราะการทำกิจวัตรไม่เปลี่ยน'], 0,
+    'อาการดีขึ้นหนึ่งด้าน แต่เป้าหมายกำหนดให้ทั้งอาการและการทำกิจวัตรดีขึ้น'],
+  ['อุปสรรคต่อการใช้ยา',
+    'ผู้รับบริการเข้าใจเหตุผลที่ใช้ SIM-J และอยากใช้ต่อ แต่ทำงานสลับกะ เมื่อแจ้งเตือนตามเวลาที่ตั้งไว้กลับหยิบโทรศัพท์ไม่ได้ ปัญหาในกรณีนี้คืออะไร?',
+    ['กังวลว่าใช้ SIM-J ไปเพื่ออะไร', 'อยากหยุดใช้ยา', 'เวลาแจ้งเตือนไม่เข้ากับกิจวัตร', 'แยกภาชนะใส่ยาสองใบได้ยาก', 'ไม่สามารถหายามาใช้ได้'], 2,
+    'อุปสรรคอยู่ที่ไม่สามารถดูการแจ้งเตือนได้ตามเวลาที่ตั้งไว้ เพราะตารางทำงานเปลี่ยนตามกะ'],
+  ['ทบทวนการเปลี่ยนยา',
+    'ในกรณีสมมติ SIM-K และ SIM-L มีบทบาทเหมือนกัน แผนระบุให้ใช้ SIM-L แทน SIM-K แต่ผู้รับบริการแจ้งว่ายังใช้ทั้งสองตัวหลังเปลี่ยนยา ควรทบทวนประเด็นใดก่อน?',
+    ['เป้าหมายยังไม่ได้รับการรักษาเพราะมีชื่อยาทั้งสองตัวในรายการ', 'สงสัยอาการไม่พึงประสงค์แม้ไม่มีรายงานอาการ', 'ขาดค่าตั้งต้นของตัวชี้วัดที่ไม่เกี่ยวข้อง', 'อาจใช้ยาซ้ำซ้อนหลังมีแผนเปลี่ยนยา', 'เป็นการตั้งใจใช้ยาร่วมกันเพราะมีชื่อทั้งสองตัวในประวัติ'], 3,
+    'แผนระบุให้ใช้ยาตัวใหม่แทนตัวเดิม การใช้ทั้งสองตัวจึงอาจเกิดจากการใช้ตัวเดิมต่อโดยไม่ตั้งใจ'],
+  ['เลือกข้อมูลที่ยังขาด',
+    'ตัวเลือกหนึ่งในแบบจำลองจะถูกตัดออกเฉพาะเมื่อผลตัวชี้วัด R เป็นบวก ยืนยันแล้วว่าตัวเลือกนี้ตรงเป้าหมายและตรวจประวัติการใช้ยาแล้ว เก็บตัวอย่างเพื่อตรวจ R แล้วแต่ผลยังไม่ออก ต้องทราบข้อมูลใดก่อนตัดสินใจเลือก?',
+    ['เป้าหมายการรักษาที่ได้รับการยืนยันแล้ว', 'รายการยาที่ใช้อยู่ซึ่งตรวจสอบแล้ว', 'วันที่เก็บตัวอย่างเพื่อตรวจ R', 'ผลของตัวชี้วัดที่อยู่นอกเกณฑ์การเลือก', 'ผลตรวจ R ที่ยืนยันแล้ว'], 4,
+    'ผล R เป็นเงื่อนไขที่ยังไม่ทราบและอาจทำให้ต้องตัดตัวเลือกนี้ออก'],
+];
+
+const decisions = [
+  ['เลือกให้ตรงเป้าหมาย M',
+    'เป้าหมายคือ M ผลตัวชี้วัด K เป็นบวกและผู้รับบริการใช้ SIM-D อยู่ ให้เลือกตัวที่ตรงเป้าหมายและไม่ติดข้อจำกัด SIM-T1 ตรงกับ M แต่ห้ามใช้เมื่อ K เป็นบวก SIM-T2 ตรงกับ M และไม่มีข้อจำกัด SIM-T3 ตรงกับ M แต่ห้ามใช้ร่วมกับ SIM-D ส่วน SIM-T4 ตรงกับ N และ SIM-T5 ตรงกับ P',
+    ['SIM-T1', 'SIM-T3', 'SIM-T4', 'SIM-T5', 'SIM-T2'], 4,
+    'SIM-T2 ตรงกับเป้าหมาย M และใช้ได้ตามเงื่อนไขทั้งเรื่องผล K และการใช้ SIM-D'],
+  ['ตัดสินใจเมื่อมีข้อห้าม',
+    'SIM-U เป็นตัวเลือกเดียวในรายการ แม้ตรงเป้าหมาย แต่ห้ามใช้เมื่อผลตัวชี้วัด L เป็นบวก ผล L ของกรณีนี้เป็นบวก กติกาอนุญาตให้ชะลอการเลือกและส่งต่อเพื่อประเมินใหม่เมื่อไม่มีตัวเลือกที่ผ่านเกณฑ์ ควรทำอะไรต่อ?',
+    ['เลือก SIM-U เพราะตรงเป้าหมาย', 'เลือก SIM-U แล้วค่อยตรวจ L ซ้ำ', 'ชะลอการเลือกและขอให้ประเมินใหม่', 'ถือว่า L เป็นลบไปก่อนโดยยังไม่มีผลตรวจใหม่', 'เปลี่ยนไปใช้ตัวเลือกนอกแบบฝึกหัด'], 2,
+    'ต้องตรวจข้อห้ามก่อนเลือก เมื่อไม่มีตัวเลือกที่ใช้ได้ กติกาให้ส่งต่อเพื่อประเมินใหม่'],
+  ['เลือกตามความต้องการ',
+    'ตัวเลือกสมมติสองตัวผ่านเกณฑ์ทั้งคู่ SIM-V ต้องติดตามแบบพบหน้า ส่วน SIM-W ติดตามทางไกลได้ กติกาให้คำนึงถึงความต้องการของผู้รับบริการเมื่อทั้งสองตัวเลือกใช้ได้ ผู้รับบริการต้องการติดตามทางไกล ควรเสนอตัวเลือกใด?',
+    ['SIM-V เพราะมีการมาพบเพิ่ม', 'SIM-W พร้อมติดตามทางไกล', 'เลือกตัวใดก็ได้โดยไม่คุยเรื่องการติดตาม', 'เสนอให้ใช้ทั้งสองตัวพร้อมกัน', 'ไม่เสนอทั้งสองตัวเพราะผู้รับบริการระบุความต้องการไว้'], 1,
+    'ทั้งสองตัวเลือกผ่านเกณฑ์ แต่ SIM-W ตรงกับความต้องการที่จะติดตามทางไกล'],
+  ['ตรวจความเข้ากันได้ของยา',
+    'SIM-X และ SIM-Y ตรงเป้าหมายทั้งคู่ SIM-X ใช้ร่วมกับ SIM-D ไม่ได้ แต่ SIM-Y ใช้ร่วมได้ โจทย์กำหนดให้ใช้ SIM-D ต่อ ควรเลือกแบบใด?',
+    ['เลือก SIM-X และใช้ SIM-D ต่อ', 'เลือกทั้ง SIM-X และ SIM-Y', 'หยุด SIM-D เพื่อให้ใช้ SIM-X ได้', 'เลือก SIM-Y และใช้ SIM-D ต่อ', 'รอให้เกิดปฏิกิริยาระหว่างยาก่อนค่อยเลือก'], 3,
+    'ในกติกาข้อนี้ SIM-X ใช้ร่วมกับ SIM-D ไม่ได้ ส่วน SIM-Y ตรงเป้าหมายและผ่านเงื่อนไข จึงเลือก SIM-Y โดยใช้ SIM-D ต่อได้'],
+  ['ชั่งน้ำหนักเวลาและการติดตาม',
+    'ทุกตัวเลือกตรงกับเป้าหมายสมมติ โดยการประเมินต้องเกิดขึ้นภายใน 3 หน่วยเวลา จากตัวเลือกที่ผ่านเงื่อนไขนี้ ให้เลือกตัวที่ต้องติดตามผลน้อยครั้งที่สุด แต่ละคู่แสดงจำนวนครั้งที่ติดตาม / เวลาถึงการประเมิน ควรเลือกข้อใด?',
+    ['3 / 2', '2 / 3', '4 / 1', '2 / 4', '1 / 5'], 1,
+    'ข้อ D และ E ใช้เวลาเกิน 3 หน่วย เมื่อเทียบข้อ A, B และ C ที่ผ่านเกณฑ์ ข้อ B ต้องติดตามน้อยครั้งที่สุด'],
+  ['ปรับแผนตามผลใหม่',
+    'ผู้รับบริการใช้ SIM-P อยู่ กติกาจำลองกำหนดว่าเมื่อผลตัวชี้วัด V เป็นบวก ให้เปลี่ยนจาก SIM-P ไปใช้ SIM-Q ซึ่งผ่านเกณฑ์ความเข้ากันได้ ผลตรวจที่ยืนยันแล้วเป็นบวก ควรปรับแผนอย่างไร?',
+    ['เปลี่ยนจาก SIM-P เป็น SIM-Q', 'ใช้ SIM-P ตัวเดียวต่อ', 'เพิ่ม SIM-Q และใช้ SIM-P ต่อ', 'เปลี่ยนไปใช้ SIM-R ที่ไม่อยู่ในรายการ', 'ยังไม่ใช้ผลตรวจนี้ตัดสินใจจนกว่าอาการจะเปลี่ยน'], 0,
+    'ผลบวกที่ได้รับการยืนยันตรงเงื่อนไขให้เปลี่ยนจาก SIM-P ไปเป็น SIM-Q ตามกติกา'],
+  ['วางแผนติดตามตัวชี้วัด',
+    'แบบจำลองระบุว่าหากมีการเปลี่ยนแปลงที่น่ากังวล ตัวชี้วัด Z จะเปลี่ยนก่อนมีอาการ แผนต้องบันทึกค่าตั้งต้นของ Z และตรวจ Z อีกครั้งในการติดตามรอบถัดไป แผนใดทำได้ครบทั้งสองข้อ?',
+    ['บันทึกเฉพาะอาการในการติดตามรอบถัดไป', 'บันทึก Z เฉพาะเมื่อเกิดอาการ', 'บันทึก Z เฉพาะค่าตั้งต้น', 'บันทึกตัวชี้วัดอื่นทั้งสองครั้ง', 'บันทึก Z ตอนนี้และในการติดตามรอบถัดไป'], 4,
+    'กติกากำหนดให้วัด Z สองครั้ง คือค่าตั้งต้นและการติดตามรอบถัดไป'],
+  ['เลือกตามสิ่งที่สำคัญกว่า',
+    'SIM-R และ SIM-S ตรงเป้าหมายสมมติทั้งคู่ SIM-R ติดตามผลง่ายกว่าแต่ไม่มีคู่มือให้อ่าน ส่วน SIM-S มีคู่มือให้อ่านแต่ต้องติดตามผลมากกว่า ผู้รับบริการให้ความสำคัญกับคู่มือมากกว่าความสะดวก ควรเสนอแผนใด?',
+    ['เสนอ SIM-S และอธิบายว่าต้องติดตามผลอย่างไร', 'เสนอ SIM-R โดยดูเฉพาะความสะดวกในการติดตาม', 'เสนอ SIM-R โดยไม่อธิบายข้อแลกเปลี่ยน', 'เสนอให้ใช้ทั้งสองตัวเพื่อให้ได้ประโยชน์ทั้งสองด้าน', 'ชะลอการเลือกเพียงเพราะผู้รับบริการให้ความสำคัญต่างจากเรา'], 0,
+    'SIM-S ตรงเป้าหมายและตอบสิ่งที่ผู้รับบริการให้ความสำคัญมากกว่า การอธิบายขั้นตอนติดตามทำให้เข้าใจว่าต้องแลกกับอะไร'],
+  ['ตรวจสอบความเข้าใจด้วยวิธี Teach-back',
+    'ในการติดตามครั้งถัดไปของแบบจำลอง ผู้รับบริการต้องนำบัตรบันทึกการฝึกจำลองและรายการยาฉบับล่าสุดมาด้วย คำถามใดช่วยเช็กได้ดีที่สุดว่าผู้รับบริการรู้ว่าต้องนำอะไรมาบ้าง?',
+    ['เข้าใจคำแนะนำไหม?', 'จำชื่อเภสัชกรได้ไหม?', 'ปกติจำวันนัดได้ไหม?', 'ครั้งหน้าจะนำอะไรติดตัวมาบ้าง?', 'อยากให้พูดคำแนะนำซ้ำดังขึ้นไหม?'], 3,
+    'คำถามปลายเปิดช่วยให้ผู้รับบริการอธิบายสิ่งที่ต้องเตรียมมาด้วยคำพูดของตนเอง จึงช่วยตรวจสอบความเข้าใจได้'],
+  ['ประเมินใหม่เมื่อยังไม่ถึงเป้า',
+    'เมื่อติดตามผลพบว่า SIM-N ยังไม่ถึงเป้าหมายการตอบสนองในแบบจำลอง กติกาให้ตรวจสอบการใช้จริงและวัดผลซ้ำก่อนเปลี่ยนแผน ควรทำอะไรต่อ?',
+    ['เปลี่ยนไปใช้ตัวเลือกอื่นในรายการทันที', 'ใช้แผนเดิมต่อไปโดยไม่ตรวจผลอีก', 'ยืนยันการใช้จริงและวัดผลซ้ำ', 'สรุปว่าตอบสนองแล้วจากระยะเวลาที่ใช้', 'วัดผลซ้ำโดยไม่ตรวจสอบการใช้จริง'], 2,
+    'ต้องตรวจทั้งการใช้จริงและผลที่วัดซ้ำก่อนเปลี่ยนแผน เพื่อช่วยตีความว่าทำไมจึงยังไม่ถึงเป้า'],
+];
+
+const clinicalDrafts = [
+  ['ประเมินอาการใหม่',
+    'ผู้รับบริการเริ่มใช้ SIM-A และ SIM-B พร้อมกันในวันจันทร์ วันอังคารเกิดอาการที่ตรงกับลักษณะอาการในแบบจำลองของทั้งสองตัว จากข้อมูลที่มี ยังระบุไม่ได้ว่ายาตัวใดน่าสงสัยกว่ากัน เภสัชกรควรบันทึกข้อสรุปใด?',
+    ['ทั้งสองตัวอาจเป็นสาเหตุ ควรหาข้อมูลเพิ่มเพื่อแยกว่าเกี่ยวข้องกับตัวใด', 'สรุปว่าเกิดจาก SIM-A เพราะลักษณะอาการตรงกัน', 'สรุปว่าเกิดจาก SIM-B เพราะอาการเกิดหลังใช้ครั้งแรก', 'บันทึกว่ายืนยันแล้วว่าทั้งสองตัวเกิดปฏิกิริยาระหว่างกัน', 'ตัดทั้ง SIM-A และ SIM-B ออกจากรายการสาเหตุที่สงสัย จนกว่าจะระบุได้ว่าตัวใดเกี่ยวข้อง'], 0,
+    'ทั้งสองตัวเริ่มวันเดียวกันและมีลักษณะอาการตรงกัน ข้อมูลนี้จึงยังแยกสาเหตุไม่ได้ ควรหาข้อมูลเพิ่ม เช่น ประวัติการใช้ก่อนหน้านี้หรือสาเหตุอื่นที่เป็นไปได้', 'CLO 2']
+];
+
+const decisionDraft = ['เลือกตัวที่ใช้ร่วมกันได้',
+  'เลือกสารเพียงตัวเดียวที่ครอบคลุมทั้ง M และ N และใช้ร่วมกับ SIM-D ที่ใช้อยู่ได้ ห้ามรวมหลายตัวเลือก SIM-J ครอบคลุมเฉพาะ M ส่วน SIM-K ครอบคลุมทั้งสองและใช้ร่วมได้ SIM-L ครอบคลุมทั้งสองแต่ใช้ร่วมไม่ได้ SIM-M ครอบคลุมเฉพาะ N และ SIM-N ไม่ครอบคลุมเป้าหมายใดเลย',
+  ['SIM-J', 'SIM-K', 'SIM-L', 'SIM-M', 'SIM-N'], 1,
+  'SIM-K เป็นตัวเลือกเดียวที่ครอบคลุมทั้ง M และ N ด้วยตัวเดียวและใช้ร่วมกับ SIM-D ได้', 'CLO 3'];
+
+const simulatedClinical = [
+  ['ตรวจข้อมูลการใช้ยาที่ขัดกัน',
+    'ผู้รับบริการแจ้งว่าหยุด SIM-G แล้ว แต่ผู้ดูแลบอกว่าอาจยังใช้อยู่ กติกาจำลองกำหนดให้เก็บข้อมูลที่ขัดกันไว้และตรวจสอบการใช้จริง เภสัชกรควรบันทึกอย่างไร?',
+    ['ยืนยันว่าหยุด SIM-G แล้วตามที่ผู้รับบริการแจ้ง', 'ยืนยันว่ายังใช้ SIM-G ตามที่ผู้ดูแลแจ้ง', 'เก็บคำบอกเล่าของผู้ดูแลและลบของผู้รับบริการ', 'บันทึกข้อมูลจากทั้งสองฝ่ายและระบุให้ตรวจสอบว่ายังใช้อยู่หรือไม่', 'ยังไม่บันทึก SIM-G จนกว่าทั้งสองฝ่ายจะให้ข้อมูลตรงกัน'], 3,
+    'ข้อมูลจากทั้งสองฝ่ายเกี่ยวข้องกับการประเมิน และยังสรุปไม่ได้ว่าใช้อยู่หรือไม่ จึงต้องบันทึกทั้งสองฝ่ายและตรวจสอบต่อ', 'CLO 2'],
+  ['ทบทวนทางเลือกหลังวัดผลซ้ำ',
+    'ตรวจสอบแล้วว่าผู้รับบริการทำตามแผนสมมติของ SIM-N จริง ผลวัดซ้ำยังไม่ถึงเป้าหมาย กติกาให้พิจารณาทางเลือกที่ผ่านเกณฑ์ได้เมื่อทำทั้งสองอย่างนี้ครบ ควรทำอะไรต่อ?',
+    ['ใช้แผนเดิมต่อเพราะยืนยันการใช้จริงแล้ว', 'สรุปว่าถึงเป้าหมายแล้วเพราะวัดผลซ้ำ', 'พิจารณาทางเลือกที่ผ่านเกณฑ์ของกรณีนี้', 'เลือกทางเลือกใดก็ได้โดยไม่ตรวจเกณฑ์', 'รอให้แผนเดิมถึงเป้าหมายก่อนค่อยพิจารณาทางเลือก'], 2,
+    'ยืนยันการใช้จริงและวัดซ้ำแล้วว่ายังไม่ถึงเป้าหมาย จึงครบเงื่อนไขให้พิจารณาทางเลือกที่ผ่านเกณฑ์', 'CLO 3']
+];
+
+return { reasoning, decisions, clinicalDrafts, decisionDraft, simulatedClinical };
+})();
+const module10 = (() => {
+const { reasoning, decisions, clinicalDrafts, decisionDraft, simulatedClinical } = module11;
+
+
+// Fictional teaching cases. The order of the options and answer indices match V1.
+const mechanisms = [
+  ['การจับตัวรับ',
+    'ในแบบจำลองเซลล์ ช่วงเริ่มต้น Luma จับตัวรับ R ครบทุกตำแหน่งโดยไม่กระตุ้นตัวรับ เมื่อเพิ่มสารกระตุ้นตัวรับ การตอบสนองกลับเข้าใกล้ค่าสูงสุดเดิม กลไกใดอธิบายผลนี้ได้ดีที่สุด?',
+    ['Luma ทำลายตัวรับ R', 'Luma กระตุ้นเส้นทางส่งสัญญาณอีกเส้นทางหนึ่ง', 'Luma ทำให้ตัวรับหายจากเซลล์อย่างถาวร', 'Luma แข่งขันกับสารกระตุ้นเพื่อจับตัวรับ R', 'Luma ทำให้การส่งสัญญาณไม่ขึ้นกับสารกระตุ้นอีกต่อไป'], 3,
+    'Luma จับตัวรับโดยไม่กระตุ้น และเมื่อเพิ่มสารกระตุ้นแล้วการตอบสนองกลับมาได้ จึงสนับสนุนการแย่งจับตัวรับแบบผันกลับได้'],
+  ['ผลสูงสุดของสาร',
+    'การทดสอบนี้วัดสัญญาณได้ตั้งแต่ 0 ถึง 100 เมื่อทดสอบสารแต่ละชนิดจนจับตัวรับครบทุกตำแหน่ง Rivo ให้สัญญาณ 100 ส่วน Pavo ให้ 55 สรุปอะไรได้จากผลนี้?',
+    ['Pavo จับตัวรับไม่ได้', 'Pavo ให้ผลสูงสุดต่ำกว่า Rivo ในการทดสอบนี้', 'Rivo ต้องจับตัวรับช้ากว่า Pavo', 'Pavo ให้ผลสูงสุดมากกว่า Rivo ในทุกเนื้อเยื่อ', 'ทั้งสองสารให้ผลสูงสุดเท่ากัน'], 1,
+    'แม้จับตัวรับครบเหมือนกัน Pavo ให้สัญญาณสูงสุดต่ำกว่า ผลนี้บอกความต่างของผลสูงสุดในการทดสอบ แต่ยังบอกความเร็วในการจับตัวรับไม่ได้'],
+  ['การปิดกั้นตัวขนส่ง',
+    'ในเซลล์สมมติ ตัวขนส่ง T พาสารติดตาม M จากของเหลวนอกเซลล์เข้าสู่เซลล์ สาร Oro ยับยั้งเฉพาะ T โดยที่การสร้าง M และการเคลื่อนที่ผ่านช่องทางอื่นยังเท่าเดิม ผลทันทีคืออะไร?',
+    ['อัตราการนำสาร M เข้าสู่เซลล์ลดลง', 'M เข้าสู่เซลล์เร็วขึ้น', 'T เปลี่ยนทิศทางการขนส่งทันที', 'M สลายนอกเซลล์เร็วขึ้น', 'เซลล์สร้าง M มากขึ้น'], 0,
+    'เมื่อยับยั้งตัวขนส่งที่พา M เข้าเซลล์ ปริมาณ M ที่เคลื่อนเข้าเซลล์ลดลง ส่วนกระบวนการอื่นคงเดิมตามโจทย์'],
+  ['การยับยั้งเอนไซม์',
+    'เอนไซม์ E เปลี่ยนสารตั้งต้น P เป็นผลิตภัณฑ์ Q หลังเติมสารสมมติ Zeta พบว่า P เพิ่มขึ้นและ Q ลดลง โดยการป้อน P และการกำจัด Q ไม่เปลี่ยนแปลง การเปลี่ยนแปลงใดอธิบายผลทั้งสองอย่างได้?',
+    ['เปลี่ยน P เป็น Q เร็วขึ้น', 'ป้อน P น้อยลง', 'กำจัด Q ช้าลง', 'ป้อนทั้ง P และ Q มากขึ้น', 'เปลี่ยน P เป็น Q ช้าลง'], 4,
+    'เมื่อเปลี่ยน P เป็น Q ช้าลง จะเหลือ P มากขึ้นและสร้าง Q ได้น้อยลง'],
+  ['การข้ามจุดยับยั้ง',
+    'เส้นทางในแบบจำลองคือ ตัวตรวจจับ S → ตัวถ่ายทอดสัญญาณ R → ไฟแสดงสัญญาณ สาร Vela ยับยั้ง S ส่วนสวิตช์อีกตัวกระตุ้น R ได้โดยตรง ผลใดสนับสนุนมากที่สุดว่าจุดที่ถูกยับยั้งอยู่ก่อน R?',
+    ['ทั้งการกระตุ้น S และการกดสวิตช์ R ทำให้ไฟติดอีกครั้งไม่ได้', 'กระตุ้น S แล้วไฟกลับมาติด แต่กดสวิตช์ R แล้วไฟไม่ติด', 'กระตุ้น S แล้วไฟไม่ติด แต่กดสวิตช์ R แล้วไฟกลับมาติด', 'ระหว่างที่มี Vela ทั้งการกระตุ้น S และการกดสวิตช์ R ทำให้ไฟติด', 'กระตุ้นไฟโดยตรงแล้วไฟกลับมาติด แต่กดสวิตช์ R แล้วไฟไม่ติด'], 2,
+    'การกดสวิตช์ R ข้าม S ที่ถูกยับยั้งได้ เมื่อไฟกลับมาติดจึงแสดงว่าการส่งสัญญาณตั้งแต่ R เป็นต้นไปยังทำงานได้'],
+  ['ผลหลังล้างสารออก',
+    'สาร Miro กดการตอบสนองของตัวรับในแบบจำลอง หลังล้าง Miro ออก การตอบสนองกลับสู่ระดับเดิม ระหว่างการทดลองไม่มีการสร้างตัวรับใหม่ ผลนี้สนับสนุนข้อใด?',
+    ['ตัวรับทั้งหมดถูกกำจัดอย่างถาวร', 'ผลกดการตอบสนองในแบบจำลองนี้ผันกลับได้', 'ตัวรับถูกทำลายแบบไม่ผันกลับ', 'การเปลี่ยนแปลงนี้ต้องอาศัยการสร้างตัวรับใหม่', 'ตัวรับตอบสนองเพิ่มขึ้นระหว่างที่มี Miro'], 1,
+    'การตอบสนองกลับมาได้หลังล้างสารออกโดยไม่มีตัวรับใหม่มาทดแทน จึงสนับสนุนว่าผลกดนั้นผันกลับได้'],
+  ['การขนส่งผ่านเยื่อหุ้มเซลล์',
+    'ในแบบจำลอง ปั๊ม X พาสารติดตามจากบริเวณที่มีความเข้มข้นต่ำไปยังบริเวณที่มีความเข้มข้นสูง เมื่อหยุดจ่ายพลังงาน การเคลื่อนที่ก็หยุด กระบวนการใดสอดคล้องกับผลนี้ที่สุด?',
+    ['การเคลื่อนที่ตามความต่างของความเข้มข้นแบบไม่ใช้พลังงาน', 'การแพร่แบบธรรมดาผ่านเยื่อหุ้มเซลล์', 'การเคลื่อนที่ที่ไม่มีการเคลื่อนสุทธิ', 'การขนส่งแบบใช้พลังงาน (Active transport)', 'การเข้าสู่สมดุลโดยไม่ใช้พลังงาน'], 3,
+    'การขนส่งแบบใช้พลังงานในโจทย์นี้อาศัยพลังงานเพื่อขนสารจากบริเวณความเข้มข้นต่ำไปยังบริเวณความเข้มข้นสูง เมื่อไม่มีพลังงานการขนส่งจึงหยุด'],
+  ['การตอบสนองเฉพาะเซลล์',
+    'เซลล์เพาะเลี้ยง A และ B เหมือนกันทุกอย่าง ยกเว้นสาย A มีตัวรับ K ส่วนสาย B ไม่มี ทั้งสองสายมีตัวรายงานสัญญาณเหมือนกัน สารสมมติ Neso ทำให้เกิดสัญญาณเฉพาะในสาย A ผลนี้สนับสนุนข้อใดมากที่สุด?',
+    ['เซลล์สาย B ไม่มีตัวรายงานสัญญาณ', 'Neso กระตุ้นเซลล์ทั้งสองสายได้เท่ากัน', 'การกระตุ้นในแบบจำลองนี้ขึ้นกับการมีตัวรับ K', 'เซลล์สาย A ต้องรับ Neso เข้าเซลล์น้อยกว่า', 'Neso ยับยั้งตัวรับ K ในเซลล์ทั้งสองสาย'], 2,
+    'ทั้งสองสายมีตัวรายงานเหมือนกันและต่างกันที่ตัวรับ K การเกิดสัญญาณเฉพาะในสายที่มี K จึงสนับสนุนว่าการตอบสนองในแบบจำลองนี้ขึ้นกับตัวรับ K'],
+  ['ระยะเวลาการส่งสัญญาณ',
+    'ในการทดสอบจำลอง สัญญาณป้อนกลับ F เพิ่มขึ้นไม่นานหลังสัญญาณขึ้นถึงจุดสูงสุดครั้งแรก F ยับยั้งตัวถ่ายทอดสัญญาณตัวเดียวกับที่ทำให้เกิดจุดสูงสุดนั้น หากยับยั้งเฉพาะ F ผลใดน่าจะเกิดขึ้น?',
+    ['สิ่งกระตุ้นเริ่มต้นอ่อนลง', 'ตัวรายงานสัญญาณถูกกำจัดทันที', 'การตอบสนองหลังจุดสูงสุดสั้นลง', 'ตัวถ่ายทอดสัญญาณไม่ตอบสนองเลย', 'การตอบสนองหลังจุดสูงสุดนานขึ้น'], 4,
+    'F เป็นสัญญาณที่เข้ามาชะลอการตอบสนองภายหลัง เมื่อยับยั้ง F การตอบสนองหลังจุดสูงสุดจึงนานขึ้น'],
+  ['แปลผลการทดสอบตัวรับ',
+    'สาร Tavi จับตัวรับสมมติได้ แต่ตัวรายงานปลายทางไม่แสดงสัญญาณ เมื่อใช้สารควบคุมในเซลล์ชุดเดียวกัน สารควบคุมจับตัวรับเดียวกันและทำให้เกิดสัญญาณ ผลนี้สนับสนุนข้อใดโดยตรง?',
+    ['การจับตัวรับเพียงอย่างเดียวยังบอกไม่ได้ว่าตัวรับถูกกระตุ้น', 'ตัวรายงานสัญญาณเสีย', 'Tavi เข้าไปในสารผสมที่ใช้ทดสอบไม่ได้', 'ทุกครั้งที่สารจับตัวรับ ตัวรายงานจะส่งสัญญาณ', 'Tavi ทำลายตัวรับก่อนที่จะจับได้'], 0,
+    'Tavi จับตัวรับได้โดยไม่ทำให้ตัวรายงานแสดงสัญญาณ จึงต้องแยกการจับตัวรับออกจากการส่งสัญญาณ']
+];
+
+const reviewDrafts = [
+  ...clinicalDrafts,
+  ['การพึ่งตัวถ่ายทอดสัญญาณ',
+    'ในแบบจำลอง ตัวรับส่งสัญญาณผ่านตัวถ่ายทอด X ไปยังตัวรายงาน เมื่อปิดการทำงานของ X การกระตุ้นตัวรับไม่ทำให้เกิดสัญญาณ แต่ตัวรายงานยังส่งสัญญาณได้เมื่อถูกกระตุ้นโดยตรง สรุปข้อใดได้จากผลนี้?',
+    ['ตัวรายงานสัญญาณเสีย', 'ตัวรับส่งสัญญาณได้โดยไม่ต้องผ่าน X', 'เส้นทางจากตัวรับไปถึงตัวรายงานที่ทดสอบนี้ต้องอาศัย X', 'การกระตุ้นตัวรายงานโดยตรงไม่สำเร็จ', 'X ต้องทำงานหลังตัวรายงานสัญญาณ'], 2,
+    'การกระตุ้นโดยตรงยืนยันว่าตัวรายงานยังทำงาน การปิด X จึงตัดการส่งสัญญาณในเส้นทางจากตัวรับถึงตัวรายงานที่ทดสอบ', 'CLO 1'],
+  decisionDraft
+];
+
+const toQuestion = ([title, stem, choices, answer, rationale, clo]) => ({ title, stem, choices, answer, rationale, clo });
+const approvedContent = [mechanisms, reasoning, decisions].flatMap((group, index) =>
+  group.map(row => toQuestion([...row, 'CLO ' + (index + 1)])));
+const pendingContent = reviewDrafts.map(toQuestion);
+
+const simulatedContent = [
+  toQuestion(simulatedClinical[0]),
+  toQuestion(['เส้นทางส่งสัญญาณคู่ขนาน',
+    'ในแบบจำลองเพื่อการเรียนรู้ เส้นทาง A หรือ B ต่างกระตุ้นตัวรายงานสัญญาณเดียวกันได้ สารทดสอบยับยั้งเฉพาะ A จากนั้นจึงกระตุ้น B คาดว่าจะเกิดอะไรขึ้น?',
+    ['ตัวรายงานถูกกระตุ้นผ่าน B', 'ตัวรายงานไม่ส่งสัญญาณเพราะทั้งสองเส้นทางถูกยับยั้ง', 'เส้นทาง B ทำลายเส้นทาง A อย่างถาวร', 'ตัวรายงานส่งสัญญาณได้เองโดยไม่ขึ้นกับทั้งสองเส้นทาง', 'สารทดสอบเริ่มกระตุ้นเส้นทาง A'], 0,
+    'เส้นทางใดเส้นทางหนึ่งก็กระตุ้นตัวรายงานได้ และ B ยังทำงานหลังจาก A ถูกยับยั้ง', 'CLO 1']),
+  toQuestion(simulatedClinical[1])
+];
+
+return { approvedContent, pendingContent, simulatedContent };
+})();
+const module9 = (() => {
+const { STUDENTS } = module3;
+const { starterSkill } = module5;
+const { approvedContent, pendingContent } = module10;
+
+
+
+
+const SEED_DATE = '2026-09-14T09:00:00.000Z';
+const seedQuestionId = number => 'Q' + String(number).padStart(2, '0');
+
+function createSeed() {
+  const questions = [...approvedContent, ...pendingContent].map((item, index) => {
+    const id = seedQuestionId(index + 1);
+    const status = index < approvedContent.length ? 'approved' : 'pending';
+    const revision = {
+      ...item, ...starterSkill(index), choices: [...item.choices], id: id + '.r1', status, approvalOrder: 0,
+      source: id === 'Q31' ? 'Predefined simulated AI' : 'Faculty authored', reviewNote: '', updatedAt: SEED_DATE, dataOrigin: 'SEED'
+    };
+    return { id, revisions: [revision], activeRevisionId: status === 'approved' ? revision.id : null,
+      workingRevisionId: status === 'pending' ? revision.id : null };
+  });
+  const state = { version: 2, students: STUDENTS.map(item => ({ ...item })), questions, attempts: [], sessions: [], sequence: 0, questionNumber: questions.length };
+  const sampleSets = [
+    [[2, 3, 4, 5, 6], [11, 12, 13, 21, 22]],
+    [[1, 4, 7, 12, 14], [17, 21, 23, 24, 29]],
+    [[2, 3, 8, 11, 13], [15, 22, 24, 26, 28]]
+  ];
+  const alexResults = [[true, true, true, true, false], [true, true, false, false, true]];
+  state.students.forEach((student, studentIndex) => {
+    sampleSets[studentIndex % sampleSets.length].forEach((numbers, setIndex) => {
+      const date = setIndex ? '2026-09-14T09:15:00.000Z' : '2026-09-12T09:15:00.000Z';
+      const session = {
+        id: 'P' + (++state.sequence), studentId: student.id, mode: 'daily', focus: setIndex ? 'CLO 2' : 'CLO 1',
+        items: numbers.map(number => ({ questionId: seedQuestionId(number), revisionId: seedQuestionId(number) + '.r1' })),
+        responses: {}, startedAt: date, completedAt: date, index: numbers.length - 1
+      };
+      numbers.forEach((number, index) => {
+        const question = questions[number - 1];
+        const correct = studentIndex === 0 ? alexResults[setIndex][index]
+          : (studentIndex * 3 + index * 7 + setIndex) % 10 < (number <= 10 ? 8 : number <= 20 ? 7 : 5);
+        const order = ++state.sequence;
+        const answer = question.revisions[0].answer;
+        const attempt = {
+          id: 'A' + order, order, sessionId: session.id, studentId: student.id, ...session.items[index],
+          answer: correct ? answer : (answer + 1) % 5, correct, at: date, dataOrigin: 'SEED'
+        };
+        state.attempts.push(attempt);
+        session.responses[index] = attempt.id;
+      });
+      state.sessions.push(session);
+    });
+  });
+  return state;
+}
+
+return { SEED_DATE, seedQuestionId, createSeed };
+})();
+const module12 = (() => {
+
+// SHA-256 over UTF-8. A local implementation keeps file:// and non-secure local previews interoperable.
+const constants = [
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+];
+const rotate = (word,bits) => (word >>> bits) | (word << (32 - bits));
+
+function sha256(text) {
+  const input = new TextEncoder().encode(text);
+  const bytes = new Uint8Array(Math.ceil((input.length + 9) / 64) * 64);
+  bytes.set(input);
+  bytes[input.length] = 0x80;
+  const blocks = new DataView(bytes.buffer);
+  blocks.setBigUint64(bytes.length - 8,BigInt(input.length) * 8n);
+  const hash = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+  const words = new Uint32Array(64);
+  for (let block = 0; block < bytes.length; block += 64) {
+    for (let i = 0; i < 16; i++) words[i] = blocks.getUint32(block + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const x = words[i - 15], y = words[i - 2];
+      words[i] = words[i - 16] + (rotate(x,7) ^ rotate(x,18) ^ (x >>> 3))
+        + words[i - 7] + (rotate(y,17) ^ rotate(y,19) ^ (y >>> 10));
+    }
+    let [a,b,c,d,e,f,g,h] = hash;
+    for (let i = 0; i < 64; i++) {
+      const first = h + (rotate(e,6) ^ rotate(e,11) ^ rotate(e,25))
+        + ((e & f) ^ (~e & g)) + constants[i] + words[i];
+      const second = (rotate(a,2) ^ rotate(a,13) ^ rotate(a,22)) + ((a & b) ^ (a & c) ^ (b & c));
+      [a,b,c,d,e,f,g,h] = [(first + second) >>> 0,a,b,c,(d + first) >>> 0,e,f,g];
+    }
+    hash[0] += a; hash[1] += b; hash[2] += c; hash[3] += d;
+    hash[4] += e; hash[5] += f; hash[6] += g; hash[7] += h;
+  }
+  return Array.from(hash,word => word.toString(16).padStart(8,'0')).join('');
+}
+
+return { sha256 };
+})();
+const module8 = (() => {
+const { CLOS } = module3;
+const { skillOf, validSkill, UNCLASSIFIED_SKILL } = module5;
+const { activeRevision, validateQuestion } = module4;
+const { createSeed } = module9;
+const { sha256 } = module12;
+
+
+
+
+
+
+const ROOM_DEFAULT_NAME = 'ชุดฝึก PHARM 201';
+const ROOM_MAX_QUESTIONS = 10;
+const ROOM_MAX_ROUNDS = 20;
+const ROOM_MAX_BATCH = 20;
+const ROOM_FILE_LIMIT = 128 * 1024;
+const RESULT_FILE_LIMIT = 48 * 1024;
+const validRoomId = value => typeof value === 'string' && /^R[0-9A-F]{16}$/.test(value);
+const validPlayerId = value => typeof value === 'string' && /^P[0-9A-F]{20}$/.test(value);
+const validQuestionId = value => typeof value === 'string' && /^Q\d{2,8}$/.test(value);
+const validRevisionId = value => typeof value === 'string' && /^Q\d{2,8}\.r[1-9]\d{0,5}$/.test(value);
+const validChecksum = value => typeof value === 'string' && /^[\da-f]{64}$/.test(value);
+
+function exactKeys(value,keys) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value,key));
+}
+
+function randomRoomCode(prefix) {
+  const random = globalThis.crypto;
+  if (typeof random?.getRandomValues !== 'function') throw Error('เบราว์เซอร์สร้างรหัสสุ่มไม่ได้ ลองเปิดด้วยเบราว์เซอร์รุ่นใหม่');
+  const bytes = random.getRandomValues(new Uint8Array(prefix === 'R' ? 8 : 10));
+  return prefix + Array.from(bytes,value => value.toString(16).padStart(2,'0')).join('').toUpperCase();
+}
+
+const questionKeys = ['questionId','revisionId','clo','skillLevel','title','stem','choices','answer','rationale'];
+const packageKeys = ['kind','version','roomId','name','checksum','questions'];
+const resultKeys = ['kind','version','roomId','checksum','playerId','rounds'];
+const usableText = (value,max) => typeof value === 'string' && Boolean(value.trim()) && value.length <= max;
+
+function questionSnapshot(questionId,revision) {
+  return {
+    questionId,revisionId:revision.id,clo:revision.clo,skillLevel:skillOf(revision),
+    title:revision.title,stem:revision.stem,choices:[...revision.choices],answer:revision.answer,rationale:revision.rationale
+  };
+}
+
+function canonicalQuestion(item) {
+  if (!exactKeys(item,questionKeys) || !validQuestionId(item.questionId) ||
+    !validRevisionId(item.revisionId) || !item.revisionId.startsWith(item.questionId + '.') ||
+    !(validSkill(item.skillLevel) || item.skillLevel === UNCLASSIFIED_SKILL.id) ||
+    !usableText(item.title,120) || !usableText(item.stem,1200) || !usableText(item.rationale,1000) ||
+    !Array.isArray(item.choices) || item.choices.length !== 5 || item.choices.some(choice => !usableText(choice,350)) ||
+    validateQuestion({title:item.title,stem:item.stem,clo:item.clo,choices:item.choices,answer:item.answer,rationale:item.rationale}).length) {
+    throw Error('ชุดฝึกมีข้อสอบไม่ครบหรือข้อมูลข้อสอบไม่ถูกต้อง');
+  }
+  return Object.fromEntries(questionKeys.map(key => [key,key === 'choices' ? [...item.choices] : item[key]]));
+}
+
+function checksumOf(roomId,questions) {
+  // The label is display-only: link recipients can rebuild the identical exercise from a common bank.
+  return sha256(JSON.stringify(['masteryos-room-1',roomId,questions]));
+}
+
+function validateName(name) {
+  if (typeof name !== 'string' || !name.trim() || name.length > 70 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(name))
+    throw Error('ใช้ชื่อห้องสาธิต 1–70 ตัวอักษรในบรรทัดเดียว');
+  return name.trim();
+}
+
+function roomPackage(roomId,name,questions) {
+  if (!validRoomId(roomId)) throw Error('รหัสห้องไม่ถูกต้อง');
+  name = validateName(name);
+  if (!Array.isArray(questions) || questions.length < 1 || questions.length > ROOM_MAX_QUESTIONS)
+    throw Error('ชุดฝึกต้องมี 1–10 ข้อ');
+  const canonical = questions.map(canonicalQuestion);
+  if (new Set(canonical.map(question => question.questionId)).size !== canonical.length)
+    throw Error('ชุดฝึกมีข้อสอบซ้ำ');
+  return {kind:'masteryos-room',version:1,roomId,name,checksum:checksumOf(roomId,canonical),questions:canonical};
+}
+
+function readRoomPackage(value) {
+  if (!exactKeys(value,packageKeys) || value.kind !== 'masteryos-room' || value.version !== 1)
+    throw Error('ไฟล์นี้ไม่ใช่ชุดฝึกห้องทดลอง MasteryOS');
+  const book = roomPackage(value.roomId,value.name,value.questions);
+  if (book.checksum !== value.checksum) throw Error('ตัวตรวจชุดฝึกไม่ตรง กรุณาขอไฟล์ชุดฝึกใหม่');
+  return book;
+}
+
+function approvedRoomItems(state) {
+  return state.questions.flatMap(question => {
+    const revision = activeRevision(question);
+    return revision?.status === 'approved' ? [questionSnapshot(question.id,revision)] : [];
+  });
+}
+
+function freezeRoom(state,name,refs,roomId = randomRoomCode('R')) {
+  if (!Array.isArray(refs) || refs.length < 1 || refs.length > ROOM_MAX_QUESTIONS)
+    throw Error('เลือกข้ออนุมัติแล้ว 1–10 ข้อ');
+  const index = new Map(approvedRoomItems(state).map(item => [item.questionId,item]));
+  const items = refs.map(ref => {
+    const item = index.get(ref.questionId);
+    if (!item || item.revisionId !== ref.revisionId) throw Error('ข้อสอบเปลี่ยนฉบับแล้ว กรุณาตรวจรายการและเลือกใหม่');
+    return item;
+  });
+  return roomPackage(roomId,name,items);
+}
+
+function roomSample(items) {
+  const take = [];
+  const use = item => { if (item && !take.includes(item)) take.push(item); };
+  // A clean installation has all three CLOs and all three skills in this five-question sample.
+  const example = ['Q02','Q11','Q21','Q14','Q24'].map(id => items.find(item => item.revisionId === id + '.r1'));
+  if (example.every(Boolean)) return example;
+  const newSkill = item => validSkill(item.skillLevel) && !take.some(picked => picked.skillLevel === item.skillLevel);
+  for (const clo of CLOS) {
+    const candidates = items.filter(item => item.clo === clo.id);
+    use(candidates.find(newSkill) ?? candidates[0]);
+  }
+  for (const item of items) if (take.length < 5 && newSkill(item)) use(item);
+  for (const item of items) if (take.length < 5) use(item);
+  return take.slice(0,5);
+}
+
+function baseItems() {
+  return new Map(approvedRoomItems(createSeed()).map(question => [question.revisionId,question]));
+}
+
+function roomLinkToken(book) {
+  const base = baseItems();
+  if (book.questions.some(item => JSON.stringify(item) !== JSON.stringify(base.get(item.revisionId)))) return null;
+  return [book.roomId,book.checksum,book.questions.map(item => item.revisionId).join('~')].join('.');
+}
+
+function readRoomToken(token) {
+  if (typeof token !== 'string' || token.length > 340) throw Error('ลิงก์ห้องทดลองไม่ถูกต้อง');
+  const match = /^(R[0-9A-F]{16})\.([0-9a-f]{64})\.(Q\d{2,8}\.r[1-9]\d{0,5}(?:~Q\d{2,8}\.r[1-9]\d{0,5}){0,9})$/.exec(token);
+  if (!match) throw Error('ลิงก์ห้องทดลองไม่ถูกต้อง ลองคัดลอกลิงก์ใหม่หรือขอไฟล์ชุดฝึก');
+  const [,roomId,checksum,refs] = match;
+  const base = baseItems();
+  const questions = refs.split('~').map(id => base.get(id));
+  if (questions.some(item => !item)) throw Error('เครื่องนี้ไม่มีข้อสอบฉบับเดียวกับลิงก์ กรุณาขอไฟล์ชุดฝึก JSON');
+  const book = roomPackage(roomId,ROOM_DEFAULT_NAME,questions);
+  if (book.checksum !== checksum) throw Error('เนื้อหาข้อสอบไม่ตรงกับลิงก์ กรุณาขอไฟล์ชุดฝึก JSON');
+  return book;
+}
+
+function roomUrl(href,book) {
+  const target = new URL(href);
+  const token = roomLinkToken(book);
+  if (!['http:','https:'].includes(target.protocol) || !token) return null;
+  target.search = '';
+  target.hash = 'student/rooms/join/' + token;
+  target.username = '';
+  target.password = '';
+  return target.href;
+}
+
+async function readRoomJson(file,limit) {
+  if (!file || !/\.json$/i.test(file.name) || file.size <= 0 || file.size > limit)
+    throw Error('เลือกไฟล์ JSON ขนาดไม่เกิน ' + limit / 1024 + ' KB');
+  try { return JSON.parse((await file.text()).replace(/^\uFEFF/,'')); }
+  catch { throw Error('อ่านไฟล์ JSON ไม่ได้ ลองดาวน์โหลดไฟล์ใหม่'); }
+}
+
+function positionsFor(book,prior,mode) {
+  if (mode === 'all') return book.questions.map((_,index) => index);
+  if (mode !== 'review' || !prior.length) return [];
+  const last = new Map();
+  for (const round of prior) for (const event of round.answers) last.set(event.position,event.choice);
+  return book.questions.flatMap((item,index) => last.has(index) && last.get(index) !== item.answer ? [index] : []);
+}
+
+const validChoiceInRoom = value => value === null || (Number.isInteger(value) && value >= 0 && value < 5);
+
+function readRoomRounds(book,value,{allowEmpty = false} = {}) {
+  if (!Array.isArray(value) || (!allowEmpty && !value.length) || value.length > ROOM_MAX_ROUNDS)
+    throw Error('จำนวนรอบการฝึกในไฟล์ไม่ถูกต้อง');
+  const rounds = [];
+  for (const [i,round] of value.entries()) {
+    if (!exactKeys(round,['mode','answers']) || !Array.isArray(round.answers))
+      throw Error('โครงสร้างรอบฝึกไม่ถูกต้อง');
+    const positions = positionsFor(book,rounds,round.mode);
+    const complete = i < value.length - 1;
+    if (!positions.length || round.answers.length > positions.length ||
+      (complete && round.answers.length !== positions.length) || (!allowEmpty && !round.answers.length))
+      throw Error('ลำดับรอบฝึกไม่ตรงกับชุดฝึก');
+    const answers = round.answers.map((event,j) => {
+      const position = positions[j];
+      if (!exactKeys(event,['position','revisionId','choice']) || event.position !== position ||
+        event.revisionId !== book.questions[position].revisionId || !validChoiceInRoom(event.choice))
+        throw Error('ลำดับข้อ ฉบับข้อสอบ หรือตัวเลือกในผลไม่ตรงกับชุดฝึก');
+      return {position,revisionId:event.revisionId,choice:event.choice};
+    });
+    rounds.push({mode:round.mode,answers});
+  }
+  return rounds;
+}
+
+function readRoomResult(book,value) {
+  if (!exactKeys(value,resultKeys) || value.kind !== 'masteryos-room-result' || value.version !== 1)
+    throw Error('ไฟล์นี้ไม่ใช่ไฟล์ผลห้องทดลอง MasteryOS');
+  if (value.roomId !== book.roomId) throw Error('ไฟล์ผลมาจากห้องอื่น');
+  if (!validChecksum(value.checksum) || value.checksum !== book.checksum) throw Error('ไฟล์ผลมาจากชุดข้อสอบคนละฉบับ');
+  if (!validPlayerId(value.playerId)) throw Error('รหัสผู้เล่นในไฟล์ไม่ถูกต้อง');
+  return {playerId:value.playerId,rounds:readRoomRounds(book,value.rounds)};
+}
+
+function makeRoomResult(book,player) {
+  const result = {kind:'masteryos-room-result',version:1,roomId:book.roomId,checksum:book.checksum,
+    playerId:player.playerId,rounds:player.rounds.filter(round => round.answers.length)};
+  readRoomResult(book,result);
+  return result;
+}
+
+return { ROOM_DEFAULT_NAME, ROOM_MAX_QUESTIONS, ROOM_MAX_ROUNDS, ROOM_MAX_BATCH, ROOM_FILE_LIMIT, RESULT_FILE_LIMIT, validRoomId, validPlayerId, exactKeys, randomRoomCode, questionSnapshot, readRoomPackage, approvedRoomItems, freezeRoom, roomSample, roomLinkToken, readRoomToken, roomUrl, readRoomJson, positionsFor, validChoiceInRoom, readRoomRounds, readRoomResult, makeRoomResult };
+})();
+const module7 = (() => {
+const { exactKeys, freezeRoom, positionsFor, randomRoomCode, readRoomPackage, readRoomResult, readRoomRounds, ROOM_MAX_BATCH, ROOM_MAX_ROUNDS, validChoiceInRoom, validPlayerId } = module8;
+
+
+const maxRooms = 10;
+const maxSenders = 40;
+const maxBytes = 750 * 1024;
+
+const roomShelf = state => state.labRooms ?? {hosted:[],joined:[]};
+const hostedRoom = (state,id) => roomShelf(state).hosted.find(room => room.book.roomId === id);
+const joinedRoom = (state,id) => roomShelf(state).joined.find(room => room.book.roomId === id);
+
+function checkRoomSpace(state) {
+  if (new TextEncoder().encode(JSON.stringify(roomShelf(state))).length > maxBytes)
+    throw Error('พื้นที่สำหรับห้องทดลองเต็ม ข้อมูลเดิมยังอยู่');
+}
+
+function validRoomShelf(shelf) {
+  if (shelf === undefined) return true;
+  if (!exactKeys(shelf,['hosted','joined']) || !Array.isArray(shelf.hosted) ||
+    !Array.isArray(shelf.joined) || shelf.hosted.length > maxRooms || shelf.joined.length > maxRooms) return false;
+  try {
+    const codes = new Map();
+    for (const [kind,list] of Object.entries(shelf)) {
+      const seen = new Set();
+      for (const room of list) {
+        if (!exactKeys(room,['book',kind === 'hosted' ? 'submissions' : 'player'])) return false;
+        const book = readRoomPackage(room.book);
+        if (seen.has(book.roomId) || (codes.has(book.roomId) && codes.get(book.roomId) !== book.checksum)) return false;
+        seen.add(book.roomId);
+        codes.set(book.roomId,book.checksum);
+        if (kind === 'hosted') {
+          if (!Array.isArray(room.submissions) || room.submissions.length > maxSenders) return false;
+          const people = new Set();
+          for (const submission of room.submissions) {
+            if (!exactKeys(submission,['playerId','rounds']) || !validPlayerId(submission.playerId) || people.has(submission.playerId)) return false;
+            people.add(submission.playerId);
+            readRoomRounds(book,submission.rounds);
+          }
+        } else {
+          const player = room.player;
+          if (!exactKeys(player,['playerId','rounds','feedback']) ||
+            !validPlayerId(player.playerId) || typeof player.feedback !== 'boolean') return false;
+          readRoomRounds(book,player.rounds,{allowEmpty:true});
+          if (player.feedback) {
+            const last = player.rounds.at(-1)?.answers.at(-1);
+            if (!last || last.choice === null) return false;
+          }
+        }
+      }
+    }
+    return true;
+  } catch { return false; }
+}
+
+function createHosted(state,name,refs,id) {
+  const book = freezeRoom(state,name,refs,id);
+  if (hostedRoom(state,book.roomId) || joinedRoom(state,book.roomId)) throw Error('รหัสห้องซ้ำ กรุณาสร้างห้องอีกครั้ง');
+  const shelf = state.labRooms ??= roomShelf(state);
+  if (shelf.hosted.length >= maxRooms) throw Error('สร้างได้ไม่เกิน 10 ห้องบนเบราว์เซอร์นี้');
+  const room = {book,submissions:[]};
+  shelf.hosted.push(room);
+  return room;
+}
+
+function ensureJoinMatches(state,book) {
+  const sameCode = joinedRoom(state,book.roomId) ?? hostedRoom(state,book.roomId);
+  if (sameCode && sameCode.book.checksum !== book.checksum)
+    throw Error('รหัสห้องนี้ตรงกับห้องเดิม แต่ชุดฝึกคนละฉบับ ข้อมูลเดิมยังอยู่');
+}
+
+function joinRoom(state,value,playerId) {
+  const book = readRoomPackage(value);
+  ensureJoinMatches(state,book);
+  const existing = joinedRoom(state,book.roomId);
+  if (existing) return existing;
+  const shelf = state.labRooms ??= roomShelf(state);
+  if (shelf.joined.length >= maxRooms) throw Error('เก็บห้องที่เข้าร่วมได้ไม่เกิน 10 ห้องบนเบราว์เซอร์นี้');
+  const code = playerId ?? randomRoomCode('P');
+  if (!validPlayerId(code)) throw Error('รหัสผู้เล่นไม่ถูกต้อง');
+  const player = {playerId:code,rounds:[],feedback:false};
+  const room = {book,player};
+  shelf.joined.push(room);
+  return room;
+}
+
+function roomTurn(room) {
+  const {book,player} = room;
+  const round = player.rounds.at(-1);
+  if (!round) return {kind:'intro'};
+  const roundNumber = player.rounds.length;
+  const positions = positionsFor(book,player.rounds.slice(0,-1),round.mode);
+  const answered = round.answers.length;
+  const last = round.answers.at(-1);
+  if (player.feedback) {
+    return {kind:'feedback',positions,answered,roundNumber,position:last.position,event:last,token:roundNumber + ':' + answered};
+  }
+  if (answered === positions.length) return {kind:'complete',positions,answered,roundNumber};
+  return {kind:'question',positions,answered,roundNumber,position:positions[answered],token:roundNumber + ':' + answered};
+}
+
+function startRoomRound(room,mode,expectedRounds) {
+  if (!room || room.player.rounds.length !== expectedRounds || !['intro','complete'].includes(roomTurn(room).kind))
+    throw Error('รอบฝึกเปลี่ยนแล้ว กรุณาเปิดห้องเพื่อทำต่อ');
+  if (room.player.rounds.length >= ROOM_MAX_ROUNDS) throw Error('ครบ 20 รอบแล้ว บันทึกไฟล์ผลไว้ได้');
+  if (!positionsFor(room.book,room.player.rounds,mode).length) throw Error('ไม่มีข้อที่พลาดหรือข้ามให้ลองใหม่');
+  room.player.rounds.push({mode,answers:[]});
+}
+
+function answerInRoom(room,token,choice) {
+  const turn = room && roomTurn(room);
+  if (turn?.kind !== 'question' || turn.token !== token) throw Error('ข้อฝึกเปลี่ยนแล้ว กรุณาตรวจข้อปัจจุบัน');
+  if (!validChoiceInRoom(choice)) throw Error('เลือกหนึ่งคำตอบก่อนส่ง หรือกดข้ามข้อนี้');
+  const item = room.book.questions[turn.position];
+  room.player.rounds.at(-1).answers.push({position:turn.position,revisionId:item.revisionId,choice});
+  room.player.feedback = choice !== null;
+}
+
+function continueRoom(room,token) {
+  const turn = room && roomTurn(room);
+  if (turn?.kind !== 'feedback' || turn.token !== token) throw Error('ข้อฝึกเปลี่ยนแล้ว กรุณาทำต่อจากข้อปัจจุบัน');
+  room.player.feedback = false;
+}
+
+function trail(rounds) {
+  return rounds.flatMap((round,index) => round.answers.map(item => [
+    index + 1,round.mode,item.position,item.revisionId,item.choice
+  ]));
+}
+
+function relation(before,after) {
+  const previous = trail(before.rounds);
+  const incoming = trail(after.rounds);
+  for (let i = 0; i < Math.min(previous.length,incoming.length); i++) {
+    if (JSON.stringify(previous[i]) !== JSON.stringify(incoming[i])) return 'conflict';
+  }
+  return incoming.length > previous.length ? 'extended'
+    : incoming.length < previous.length ? 'older' : 'duplicate';
+}
+
+const messages = {
+  new:'พร้อมเพิ่มผู้ส่งผล',extended:'พร้อมเพิ่มเฉพาะคำตอบต่อท้าย',older:'ผลชุดเก่า · ข้าม',
+  duplicate:'ผลซ้ำ · ข้าม',conflict:'ประวัติขัดแย้ง · เก็บข้อมูลเดิม',full:'ครบ 40 ผู้ส่งผลแล้ว · ข้าม'
+};
+
+function stageRoomResults(room,batch) {
+  if (!Array.isArray(batch) || batch.length > ROOM_MAX_BATCH) throw Error('นำเข้าได้ไม่เกินครั้งละ 20 ไฟล์');
+  const people = new Map(room.submissions.map(item => [item.playerId,item]));
+  const rows = batch.map((file,index) => {
+    const label = 'ไฟล์ ' + (index + 1);
+    if (file.error) return {label,status:'invalid',message:file.error};
+    let incoming;
+    try { incoming = readRoomResult(room.book,file.payload); }
+    catch (error) { return {label,status:'invalid',message:error.message}; }
+    const before = people.get(incoming.playerId);
+    const status = before ? relation(before,incoming) : people.size >= maxSenders ? 'full' : 'new';
+    if (status === 'new' || status === 'extended') people.set(incoming.playerId,incoming);
+    return {label,playerId:incoming.playerId,status,message:messages[status]};
+  });
+  return {rows,submissions:[...people.values()],changed:rows.filter(row => ['new','extended'].includes(row.status)).length};
+}
+
+function importRoomResults(room,batch) {
+  const result = stageRoomResults(room,batch);
+  if (result.changed) room.submissions = result.submissions;
+  return {rows:result.rows,changed:result.changed};
+}
+
+return { roomShelf, hostedRoom, joinedRoom, checkRoomSpace, validRoomShelf, createHosted, ensureJoinMatches, joinRoom, roomTurn, startRoomRound, answerInRoom, continueRoom, stageRoomResults, importRoomResults };
+})();
+const module2 = (() => {
+const { CLOS, STUDENTS } = module3;
+const { validateQuestion } = module4;
+const { PLAN_PROFILES } = module6;
+const { validSkill } = module5;
+const { checkRoomSpace } = module7;
+
+
+
+
+
+
+const BACKUP_LIMIT = 5_000_000;
+const BACKUP_FORMAT = 'masteryos-backup';
+const record = value => value && typeof value === 'object' && !Array.isArray(value);
+const num = (value,max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(value) && value >= 0 && value <= max;
+const text = (value,max) => typeof value === 'string' && value.length <= max;
+const required = (value,max) => text(value,max) && Boolean(value.trim());
+const date = value => text(value,40) && Number.isFinite(Date.parse(value));
+const unique = items => new Set(items).size === items.length;
+const clo = value => CLOS.some(item => item.id === value);
+const origins = ['SEED','DEMO_INTERACTION'];
+const skill = value => value === undefined || value === '' || validSkill(value);
+
+function validCitation(source) {
+  return record(source) && text(source.name,160) && required(source.text,24000) && num(source.startLine,400) &&
+    source.startLine > 0 && num(source.endLine,400) && source.endLine >= source.startLine &&
+    Array.isArray(source.lines) && source.lines.length === source.endLine - source.startLine + 1 &&
+    source.lines.every((line,i) => line?.number === source.startLine + i && text(line.text,24000)) &&
+    source.lines.map(line => line.text).join('\n') === source.text;
+}
+
+function validPlans(state,students) {
+  const plans = state.teachingPlans ?? [];
+  return unique(plans.map(plan => plan.id)) && plans.every(plan =>
+    required(plan.title,160) && num(Number(plan.id.slice(2)),state.sequence) &&
+    plan.topics.length <= 24 && unique(plan.topics.map(topic => topic.id)) &&
+    plan.topics.every(topic => required(topic.title,100) && validCitation(topic.source) &&
+      topic.id === 'line-' + topic.source.startLine &&
+      PLAN_PROFILES.some(profile => profile.key === topic.profileKey && profile.clo === topic.clo) &&
+      [...topic.conditions,...topic.activities].every(line => required(line,24000))) &&
+    unique(plan.adjustments.map(row => row.topicId + ':' + row.scope)) &&
+    plan.adjustments.every(row => text(row.activity,3500) && ['accept','edit','keep'].includes(row.action) &&
+      (row.action === 'keep' || row.activity.trim()) &&
+      (row.scope === 'cohort' || students.has(row.scope)) &&
+      plan.topics.some(topic => topic.id === row.topicId)));
+}
+
+function validLink(plans,revision) {
+  const link = revision.planLink;
+  if (link === undefined) return true;
+  const plan = plans.find(item => item.id === link?.planId);
+  const topic = plan?.topics.find(item => item.id === link.topicId);
+  return Boolean(topic && typeof link.aligned === 'boolean' && link.planTitle === plan.title &&
+    link.topicTitle === topic.title && (!link.aligned || revision.clo === topic.clo) &&
+    validCitation(link.source) && link.source.text === topic.source.text &&
+    link.source.startLine === topic.source.startLine && link.source.endLine === topic.source.endLine);
+}
+
+function validRevision(revision,state) {
+  return required(revision.title,200) && required(revision.stem,3500) && required(revision.rationale,2000) &&
+    revision.choices.every(choice => required(choice,700)) && clo(revision.clo) && num(revision.answer,4) &&
+    skill(revision.skillLevel) && validateQuestion(revision).length === 0 &&
+    required(revision.source,200) && text(revision.reviewNote ?? '',1000) && date(revision.updatedAt) &&
+    num(revision.approvalOrder ?? 0,state.sequence) && origins.includes(revision.dataOrigin) &&
+    (revision.skillSuggestion === undefined || (validSkill(revision.skillSuggestion?.level) &&
+      required(revision.skillSuggestion.reason,600))) && validLink(state.teachingPlans ?? [],revision);
+}
+
+function validHistory(state,students,revisions) {
+  const attempts = new Map();
+  for (const item of state.attempts) {
+    const revision = revisions.get(item.revisionId);
+    if (!revision || !['approved','superseded'].includes(revision.status) || !students.has(item.studentId) ||
+      !num(item.order,state.sequence) || item.order === 0 || item.id !== 'A' + item.order ||
+      attempts.has(item.id) || !origins.includes(item.dataOrigin) || !num(item.answer,4) ||
+      item.correct !== (item.answer === revision.answer) || !date(item.at)) return false;
+    attempts.set(item.id,item);
+  }
+  const open = new Set();
+  const referenced = new Set();
+  if (!unique(state.sessions.map(session => session.id))) return false;
+  for (const session of state.sessions) {
+    const {items,index,responses,skipped = []} = session;
+    if (!/^P[1-9]\d*$/.test(session.id) || !num(Number(session.id.slice(1)),state.sequence) ||
+      !students.has(session.studentId) || items.length > 5 || !unique(items.map(item => item.questionId)) ||
+      !record(responses) || !date(session.startedAt) || (session.completedAt != null && !date(session.completedAt)) ||
+      ![undefined,'daily','clo','review','retry','level'].includes(session.mode) ||
+      (session.clo != null && !clo(session.clo)) || !clo(session.focus) || !skill(session.skillLevel) ||
+      (session.endedEarly !== undefined && (typeof session.endedEarly !== 'boolean' || session.endedEarly && !session.completedAt)) ||
+      (session.mode === 'retry' && (items.length !== 1 || session.questionId !== items[0].questionId)) ||
+      !Array.isArray(skipped) || !unique(skipped) || skipped.some(i => !num(i,index) || Object.hasOwn(responses,i)) ||
+      (session.selection !== undefined && (!num(session.selection,4) || session.completedAt || Object.hasOwn(responses,index)))) return false;
+    if (!session.completedAt) {
+      if (open.has(session.studentId)) return false;
+      open.add(session.studentId);
+    }
+    for (const ref of items) {
+      if (!['approved','superseded'].includes(revisions.get(ref.revisionId)?.status) ||
+        ![undefined,null,'new','correct','incorrect'].includes(ref.prior)) return false;
+    }
+    for (const [key,id] of Object.entries(responses)) {
+      const ref = items[Number(key)];
+      const attempt = attempts.get(id);
+      if (!/^[0-4]$/.test(key) || Number(key) > index || !ref || !attempt || referenced.has(id) ||
+        attempt.sessionId !== session.id || attempt.studentId !== session.studentId ||
+        attempt.questionId !== ref.questionId || attempt.revisionId !== ref.revisionId) return false;
+      referenced.add(id);
+    }
+    for (let i = 0; i < index; i++) if (!Object.hasOwn(responses,i) && !skipped.includes(i)) return false;
+    if (session.completedAt && !session.endedEarly &&
+      (index !== items.length - 1 || (!Object.hasOwn(responses,index) && !skipped.includes(index)))) return false;
+  }
+  return referenced.size === attempts.size;
+}
+
+function verifyBackupState(state) {
+  const students = new Set(state.students.map(item => item.id));
+  if (students.size !== STUDENTS.length || state.students.length !== students.size ||
+    !STUDENTS.every(item => students.has(item.id)) || !state.students.every(item => required(item.name,100)) ||
+    !num(state.questionNumber) || !num(state.sequence) ||
+    (state.mockGenerated !== undefined && typeof state.mockGenerated !== 'boolean') ||
+    !validPlans(state,students)) throw Error('ข้อมูลผู้เรียนหรือแผนในไฟล์สำรองไม่ครบหรือไม่ตรงกัน');
+  if (!state.questions.length || !unique(state.questions.map(question => question.id)))
+    throw Error('ชุดคลังข้อสอบในไฟล์สำรองไม่ถูกต้อง');
+  const revisions = new Map();
+  for (const question of state.questions) {
+    if (!/^Q\d{2,8}$/.test(question.id) || !num(Number(question.id.slice(1)),state.questionNumber) ||
+      !question.revisions.length || [question.activeRevisionId,question.workingRevisionId].some(id => id !== null && !required(id,30)) ||
+      (question.activeRevisionId && question.activeRevisionId === question.workingRevisionId))
+      throw Error('รหัสข้อสอบหรือฉบับไม่ถูกต้อง');
+    for (const [index,revision] of question.revisions.entries()) {
+      const active = revision.id === question.activeRevisionId;
+      const working = revision.id === question.workingRevisionId;
+      if (revision.id !== question.id + '.r' + (index + 1) ||
+        !(active ? revision.status === 'approved' : working ? ['draft','pending','returned'].includes(revision.status)
+          : revision.status === 'superseded') || !validRevision(revision,state))
+        throw Error('ตรวจฉบับข้อสอบ เฉลย และแผนที่เชื่อมโยงในไฟล์สำรอง');
+      revisions.set(revision.id,revision);
+    }
+  }
+  if (!validHistory(state,students,revisions)) throw Error('ประวัติ คำตอบ หรือตำแหน่งชุดฝึกในไฟล์สำรองขัดกัน');
+  if (state.savedQuestions?.some(item => !['approved','superseded'].includes(revisions.get(item.revisionId)?.status)))
+    throw Error('รายการข้อที่บันทึกไว้อ้างถึงฉบับที่ใช้ทบทวนไม่ได้');
+  checkRoomSpace(state);
+  return state;
+}
+
+return { BACKUP_LIMIT, BACKUP_FORMAT, verifyBackupState };
+})();
+const module15 = (() => {
+
+// Exact V1 content used to identify unedited saved questions. Keep this archive fixed.
+const approvedV1 = [
+  {
+    "title": "Receptor occupancy",
+    "stem": "In a cell model, compound Luma fully occupies receptor R without activating it. Adding more of the model agonist shifts the response back toward its original maximum. Which mechanism fits these observations?",
+    "choices": [
+      "Luma destroys receptor R.",
+      "Luma activates a separate pathway.",
+      "Luma permanently removes receptors from the cell.",
+      "Luma competes with the agonist at receptor R.",
+      "Luma makes the signal independent of the agonist."
+    ],
+    "answer": 3,
+    "rationale": "Occupation without activation and recovery at higher agonist levels support reversible competition at the receptor.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Maximum effect",
+    "stem": "In an assay, signal is measured from 0 to 100. At saturation, compound Rivo gives a signal of 100 and compound Pavo gives 55 even though both occupy all available receptors. Which conclusion follows?",
+    "choices": [
+      "Pavo cannot bind the receptor.",
+      "Pavo has a lower maximum effect in this assay.",
+      "Rivo must bind more slowly.",
+      "Pavo has a greater maximum effect in every tissue.",
+      "Both compounds have the same maximum effect."
+    ],
+    "answer": 1,
+    "rationale": "Full occupancy with a smaller maximum signal demonstrates lower efficacy in this assay. The observation tells us nothing about binding speed.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Transport blockade",
+    "stem": "In a fictional cell, transporter T normally moves marker M from the outer fluid into the cell. Compound Oro selectively blocks T. Marker production and all other movement are fixed. Which immediate change is expected?",
+    "choices": [
+      "Reduced entry of M",
+      "Faster entry of M",
+      "Immediate reversal of T",
+      "Faster breakdown of M outside the cell",
+      "Increased production of M"
+    ],
+    "answer": 0,
+    "rationale": "Blocking the stated inward transporter reduces movement of M into the cell while the other processes stay fixed.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Enzyme inhibition",
+    "stem": "Enzyme E converts precursor P into product Q. After adding fictional compound Zeta, P increases and Q decreases. Input of P and removal of Q are unchanged. Which change explains both findings?",
+    "choices": [
+      "Faster conversion from P to Q",
+      "Reduced input of P",
+      "Slower removal of Q",
+      "Increased input of both P and Q",
+      "Slower conversion from P to Q"
+    ],
+    "answer": 4,
+    "rationale": "Reduced conversion leaves more precursor unused and produces less product.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Pathway bypass",
+    "stem": "The model pathway is sensor S → relay R → reporter light. Compound Vela blocks S. A separate switch activates R directly. What result most strongly supports the block being upstream of R?",
+    "choices": [
+      "Neither sensor stimulation nor the R switch restores the light.",
+      "Sensor stimulation restores the light, but the R switch fails.",
+      "Sensor stimulation fails, but the R switch restores the light.",
+      "Sensor stimulation and the R switch both activate the reporter under Vela.",
+      "Direct reporter activation restores the light, but the R switch fails."
+    ],
+    "answer": 2,
+    "rationale": "Direct activation of R bypasses the sensor. A restored reporter shows that signaling downstream of the block can still operate.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Washout experiment",
+    "stem": "Compound Miro suppresses a fictional receptor response. The response returns to baseline after Miro is washed away. The model does not make new receptors during this experiment. What does this support?",
+    "choices": [
+      "Permanent removal of all receptors",
+      "A reversible suppression in this model",
+      "Irreversible receptor destruction",
+      "A change that requires receptor synthesis",
+      "A rise in the receptor response during exposure"
+    ],
+    "answer": 1,
+    "rationale": "Recovery after washout without receptor replacement supports a reversible effect.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Membrane transport observation",
+    "stem": "In a simulator, pump X moves marker from a region of lower concentration into a region of higher concentration. The movement stops when the energy supply is removed. Which process best fits?",
+    "choices": [
+      "Passive flow down a gradient",
+      "Simple diffusion through the membrane",
+      "Flow with no net movement",
+      "Energy-dependent active transport",
+      "Energy-independent equilibration"
+    ],
+    "answer": 3,
+    "rationale": "Movement against a concentration gradient that stops without energy is characteristic of active transport.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Selective response",
+    "stem": "Two cell lines are identical except that line A has receptor K and line B lacks it. Both have the same reporter. Fictional compound Neso activates the reporter only in line A. Which interpretation is best supported?",
+    "choices": [
+      "The reporter is absent from line B.",
+      "Neso activates both lines equally.",
+      "Activation in this model depends on the presence of K.",
+      "Line A must take up less Neso.",
+      "Neso blocks K in both lines."
+    ],
+    "answer": 2,
+    "rationale": "The cells share the reporter and differ in K. Activation only in the line that expresses K supports receptor dependence in this model.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Signal timing",
+    "stem": "In a fictional stimulation assay, feedback signal F rises shortly after an initial peak. F inhibits the same relay that produced the peak. If only F is blocked, what change is most likely?",
+    "choices": [
+      "A weaker initial stimulus",
+      "Immediate removal of the reporter",
+      "A shorter relay response after the peak",
+      "No relay response at any time",
+      "A longer relay response after the peak"
+    ],
+    "answer": 4,
+    "rationale": "F acts as a delayed brake. Blocking it extends the relay response after the initial peak.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Receptor assay interpretation",
+    "stem": "Compound Tavi binds a fictional receptor, but the downstream reporter stays silent. A control compound binds the same receptor and produces a signal in the same cells. Which claim is directly supported?",
+    "choices": [
+      "Receptor binding alone is insufficient to establish activation.",
+      "The reporter is broken.",
+      "Tavi cannot enter the assay mixture.",
+      "All receptor binding activates the reporter.",
+      "Tavi destroyed the receptor before it could bind."
+    ],
+    "answer": 0,
+    "rationale": "Tavi binds without generating the reporter response, so binding and signaling are distinct observations.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Characterize the symptom",
+    "stem": "A person using SIM-A reports afternoon dizziness. The fictional assessment distinguishes dizziness on standing from spinning at rest. Which question best distinguishes those patterns?",
+    "choices": [
+      "Has SIM-A helped your original concern?",
+      "Does the dizziness occur when standing, or does it feel like spinning while you are at rest?",
+      "How long have you used this pharmacy?",
+      "Do you prefer to discuss the medicine in writing?",
+      "What time did you collect SIM-A?"
+    ],
+    "answer": 1,
+    "rationale": "The position and activity at symptom onset distinguish the two patterns defined in the case.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Reconcile the medication history",
+    "stem": "A profile lists SIM-C as active. The person reports replacing it with SIM-D last week. The reconciliation rule records what the person uses and flags discrepancies. What should the pharmacist record?",
+    "choices": [
+      "SIM-D as reported in use and SIM-C as a discrepancy to verify.",
+      "SIM-C as the only current agent.",
+      "Both agents as confirmed in use.",
+      "SIM-D as stopped because it is absent from the profile.",
+      "Neither agent until the profile is updated."
+    ],
+    "answer": 0,
+    "rationale": "The reported current agent belongs in the history. The conflict with the profile is flagged for verification.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Build the symptom timeline",
+    "stem": "The simulation asks whether a new symptom followed first use of SIM-E. SIM-E was supplied Monday, first used Wednesday, and the symptom began Tuesday. What does the timeline show?",
+    "choices": [
+      "The symptom followed first use by a day.",
+      "Supply on Monday establishes exposure.",
+      "The symptom and first use occurred together.",
+      "The symptom preceded first use.",
+      "The timeline establishes that SIM-E caused the symptom."
+    ],
+    "answer": 3,
+    "rationale": "Exposure starts at first use on Wednesday. The symptom began Tuesday, a day earlier.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Assess a suspected reaction",
+    "stem": "SIM-A was unchanged. SIM-B began three days before review. A symptom began one day after first use and matches SIM-B’s fictional profile. The case rule treats timing as a clue. What is supported?",
+    "choices": [
+      "SIM-B is confirmed as the cause.",
+      "SIM-A is the stronger candidate because it was used longer.",
+      "SIM-B is a plausible suspect and the cause remains unconfirmed.",
+      "The profile match makes the timing irrelevant.",
+      "SIM-B is ruled out because the symptom was delayed."
+    ],
+    "answer": 2,
+    "rationale": "Timing and profile match support suspicion. Other explanations still need to be considered.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Recognize a possible interaction",
+    "stem": "The simulation lists one interaction: concurrent SIM-F and SIM-G may raise marker H. The person reports both in use and H has risen. Which finding should the pharmacist flag?",
+    "choices": [
+      "A confirmed reaction to SIM-G alone.",
+      "A failure to use SIM-F.",
+      "An interaction between SIM-F and every active agent.",
+      "A reason to disregard marker H.",
+      "A possible SIM-F and SIM-G interaction."
+    ],
+    "answer": 4,
+    "rationale": "The two reported agents and direction of the marker change match the fictional interaction rule.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Interpret a fictional marker",
+    "stem": "For this case, marker J is a response indicator. A change of at least 3 points downward meets the response rule. J went from 12 to 10. How should it be classified?",
+    "choices": [
+      "Response met because J decreased.",
+      "Response threshold not met because J fell by 2.",
+      "Response met because the final value is 10.",
+      "Worsening because the change is negative.",
+      "Unevaluable because the outcome has not been measured at a third time point."
+    ],
+    "answer": 1,
+    "rationale": "The measured drop is 2 points. The fictional rule requires a reduction of at least 3.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Assess treatment response",
+    "stem": "After SIM-H, the simulation target is improvement in both symptom rating and ability to complete a routine task. Symptoms improve, but task ability is unchanged. What is the best assessment?",
+    "choices": [
+      "Partial improvement with the combined target still unmet.",
+      "Full response because one measure improved.",
+      "Full response because function did not worsen.",
+      "No improvement on either measure.",
+      "The symptom rating is invalid because the task is unchanged."
+    ],
+    "answer": 0,
+    "rationale": "One measure improved. The target requires improvement in both.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Identify an adherence barrier",
+    "stem": "A person understands the purpose of SIM-J and wants to continue it. Rotating shifts make the fixed reminder arrive while their phone is inaccessible. Which barrier is described?",
+    "choices": [
+      "Concern about the purpose of SIM-J.",
+      "A preference to stop the medicine.",
+      "A reminder that does not fit the daily routine.",
+      "Difficulty distinguishing two medicine containers.",
+      "Inability to obtain a supply."
+    ],
+    "answer": 2,
+    "rationale": "The report identifies reminder access and shift schedules as the practical barrier.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Medication transition review",
+    "stem": "In this teaching case SIM-K and SIM-L serve the same fictional role. The plan lists SIM-L as replacing SIM-K, but the person reports using both after the switch. Which issue merits review first?",
+    "choices": [
+      "An untreated target because both agents are listed.",
+      "A suspected reaction despite no symptoms being reported.",
+      "A missing baseline for an unrelated marker.",
+      "Possible duplicate therapy after the planned replacement.",
+      "Intentional combination therapy because both appear in the history."
+    ],
+    "answer": 3,
+    "rationale": "The plan describes replacement. Concurrent use suggests the previous agent may have been continued unintentionally.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Prioritize missing information",
+    "stem": "A proposed simulation choice is excluded only when marker R is positive. Goal alignment and medication history are already confirmed. R was collected, but its result is unavailable. What information is needed before selecting the option?",
+    "choices": [
+      "The confirmed treatment goal.",
+      "The verified list of active medicines.",
+      "The date the marker sample was collected.",
+      "The result of a marker outside the selection rule.",
+      "The verified result for marker R."
+    ],
+    "answer": 4,
+    "rationale": "Marker R is the unresolved condition that can exclude the option.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Select for target M",
+    "stem": "The target is M. Marker K is positive and SIM-D is in use. Select an option that matches M and passes all restrictions. T1 targets M and excludes K-positive cases. T2 targets M with no restrictions. T3 targets M and excludes SIM-D. T4 targets N and T5 targets P.",
+    "choices": [
+      "SIM-T1",
+      "SIM-T3",
+      "SIM-T4",
+      "SIM-T5",
+      "SIM-T2"
+    ],
+    "answer": 4,
+    "rationale": "SIM-T2 matches M and passes both the marker and medication checks.",
+    "clo": "CLO 3"
+  },
+  {
+    "title": "Respect an exclusion",
+    "stem": "SIM-U is the only listed option. It meets the goal but is excluded when marker L is positive. L is positive. The protocol permits holding selection and referring for reassessment when no listed alternative qualifies. What is the next action?",
+    "choices": [
+      "Choose SIM-U because it matches the goal.",
+      "Choose SIM-U and recheck L afterward.",
+      "Hold selection and request reassessment.",
+      "Assume that L is negative without a new result.",
+      "Substitute an option outside the teaching list."
+    ],
+    "answer": 2,
+    "rationale": "The exclusion applies before selection. The protocol gives reassessment as the next action when no option qualifies.",
+    "clo": "CLO 3"
+  },
+  {
+    "title": "Match a patient preference",
+    "stem": "Two fictional options meet the clinical rules. SIM-V requires an in-person check-in and SIM-W permits a remote check-in. The case asks the pharmacist to honor the stated preference when both options qualify. The person prefers remote. What should be offered?",
+    "choices": [
+      "SIM-V because it adds a visit.",
+      "SIM-W with remote check-in.",
+      "Either option without discussing check-in.",
+      "Both options together.",
+      "Neither option because a preference was stated."
+    ],
+    "answer": 1,
+    "rationale": "Both options qualify. SIM-W matches the stated preference for remote check-in.",
+    "clo": "CLO 3"
+  },
+  {
+    "title": "Medication compatibility review",
+    "stem": "SIM-X and SIM-Y both cover the target. SIM-X is incompatible with current SIM-D. SIM-Y is compatible. The scenario requires SIM-D to stay in use. Which choice follows the rules?",
+    "choices": [
+      "Choose SIM-X and retain SIM-D.",
+      "Choose both SIM-X and SIM-Y.",
+      "Stop SIM-D to allow SIM-X.",
+      "Choose SIM-Y and retain SIM-D.",
+      "Wait for an interaction before selecting."
+    ],
+    "answer": 3,
+    "rationale": "SIM-Y meets the target without triggering the listed incompatibility or changing SIM-D.",
+    "clo": "CLO 3"
+  },
+  {
+    "title": "Weigh a defined trade-off",
+    "stem": "Every option meets the fictional target. Assessment must occur within 3 time units. Among eligible options, choose the one requiring the fewest check-ins. The pairs show check-ins and assessment time. Which option fits?",
+    "choices": [
+      "3 / 2",
+      "2 / 3",
+      "4 / 1",
+      "2 / 4",
+      "1 / 5"
+    ],
+    "answer": 1,
+    "rationale": "Options D and E take longer than 3 time units. Among A, B and C, option B requires the fewest check-ins.",
+    "clo": "CLO 3"
+  },
+  {
+    "title": "Modify a plan after a new finding",
+    "stem": "SIM-P is in use. When marker V becomes positive the simulation rule requires replacing SIM-P with compatible SIM-Q. A verified result is positive. What modification follows?",
+    "choices": [
+      "Replace SIM-P with SIM-Q.",
+      "Keep SIM-P alone.",
+      "Add SIM-Q while keeping SIM-P.",
+      "Switch to unlisted SIM-R.",
+      "Ignore the verified result until symptoms change."
+    ],
+    "answer": 0,
+    "rationale": "The verified positive marker triggers the specified replacement of SIM-P with SIM-Q.",
+    "clo": "CLO 3"
+  },
+  {
+    "title": "Choose a monitoring plan",
+    "stem": "The model says a concerning change first appears in marker Z before symptoms. A monitoring plan must record baseline Z and check it again at the next review. Which plan meets both requirements?",
+    "choices": [
+      "Record symptoms alone at the next review.",
+      "Record Z only if symptoms appear.",
+      "Record Z only at baseline.",
+      "Record a different marker at both visits.",
+      "Record Z now and at the next review."
+    ],
+    "answer": 4,
+    "rationale": "The rule requires two Z measurements, one at baseline and one at the next review.",
+    "clo": "CLO 3"
+  },
+  {
+    "title": "Use the stated priority",
+    "stem": "SIM-R and SIM-S both meet the fictional target. SIM-R has a simpler follow-up process but lacks the learner’s preferred written guide. SIM-S has a written guide but requires more follow-up. The person ranks written material above convenience. Which plan should be offered?",
+    "choices": [
+      "SIM-S and explain its follow-up requirement.",
+      "SIM-R based on follow-up alone.",
+      "SIM-R without describing the trade-off.",
+      "Both agents to capture both benefits.",
+      "Defer solely because the preference differs from yours."
+    ],
+    "answer": 0,
+    "rationale": "SIM-S meets the goal and the higher-ranked preference. Explaining follow-up makes the trade-off clear.",
+    "clo": "CLO 3"
+  },
+  {
+    "title": "Counsel using teach-back",
+    "stem": "In a fictional simulation, the next review includes bringing the simulation record card and an updated medication list. Which prompt best checks that the person knows what to bring?",
+    "choices": [
+      "Do you understand the instructions?",
+      "Can you repeat the name of the pharmacist?",
+      "Do you usually remember appointments?",
+      "What will you bring to the next review?",
+      "Would you like me to repeat the instructions louder?"
+    ],
+    "answer": 3,
+    "rationale": "An open teach-back question lets the person explain the action in their own words.",
+    "clo": "CLO 3"
+  },
+  {
+    "title": "Reassess an unmet target",
+    "stem": "At review, SIM-N has not met the fictional response target. The teaching protocol says to verify actual use and repeat the outcome measure before changing the plan. What should happen next?",
+    "choices": [
+      "Switch immediately to another listed agent.",
+      "Keep the plan indefinitely without checking the result.",
+      "Confirm use and repeat the outcome measure.",
+      "Declare a response based on time in use.",
+      "Repeat the outcome without checking actual use."
+    ],
+    "answer": 2,
+    "rationale": "Both checks are specified before a change. They help interpret why the target appears unmet.",
+    "clo": "CLO 3"
+  }
+];
+
+const pendingV1 = [
+  {
+    "title": "Assess a new symptom",
+    "stem": "SIM-A and SIM-B both started Monday. A symptom matching both fictional profiles appeared Tuesday. The case rule gives both agents equal weight on this evidence. What should the pharmacist document?",
+    "choices": [
+      "Both agents are possible causes. Gather information that could distinguish them.",
+      "Attribute the symptom to SIM-A because its profile matches.",
+      "Attribute the symptom to SIM-B because the symptom followed first use.",
+      "Record a confirmed interaction between the two agents.",
+      "Rule out both agents until one can be distinguished."
+    ],
+    "answer": 0,
+    "rationale": "The agents have the same start date and both profiles match. Neither finding distinguishes them. Seek additional information, such as earlier exposure or another explanation.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Check reporter dependence",
+    "stem": "A simulated receptor feeds a reporter through relay X. When X is disabled, receptor activation produces no reporter signal. The reporter still turns on when activated directly. Which conclusion fits?",
+    "choices": [
+      "The reporter is broken.",
+      "The receptor can signal without X.",
+      "X is required for the tested receptor-to-reporter route.",
+      "Direct activation failed.",
+      "X must act after the reporter."
+    ],
+    "answer": 2,
+    "rationale": "The reporter passes its direct control. Disabling X interrupts the tested route from receptor to reporter.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Select a compatible option",
+    "stem": "Choose one agent that covers M and N and is compatible with current SIM-D. Combining agents is prohibited. SIM-J covers M only. SIM-K covers both and is compatible. SIM-L covers both but is incompatible. SIM-M covers N only. SIM-N covers neither.",
+    "choices": [
+      "SIM-J",
+      "SIM-K",
+      "SIM-L",
+      "SIM-M",
+      "SIM-N"
+    ],
+    "answer": 1,
+    "rationale": "SIM-K is the only single option that covers both targets and is compatible with SIM-D.",
+    "clo": "CLO 3"
+  }
+];
+
+const simulatedV1 = [
+  {
+    "title": "Clarify conflicting reports",
+    "stem": "The person reports stopping SIM-G. Their caregiver says the person may still be using it. The simulation rule requires keeping conflicting reports and verifying current use. What should the pharmacist record?",
+    "choices": [
+      "Record SIM-G as confirmed stopped based on the person’s report.",
+      "Record SIM-G as confirmed active based on the caregiver’s report.",
+      "Keep the caregiver’s report and remove the person’s account.",
+      "Document both reports and flag current use for verification.",
+      "Omit SIM-G until both accounts agree."
+    ],
+    "answer": 3,
+    "rationale": "Both reports are relevant and current use remains uncertain. Preserve both accounts and verify the discrepancy.",
+    "clo": "CLO 2"
+  },
+  {
+    "title": "Trace parallel pathways",
+    "stem": "In a teaching model, either route A or route B can activate the same reporter. A test compound blocks route A only. Route B is then stimulated. What is predicted?",
+    "choices": [
+      "The reporter activates through B.",
+      "The reporter stays off because both routes are blocked.",
+      "Route B permanently destroys route A.",
+      "The reporter becomes independent of both routes.",
+      "The test compound begins activating A."
+    ],
+    "answer": 0,
+    "rationale": "The model permits either route to activate the reporter, and B remains available after A is blocked.",
+    "clo": "CLO 1"
+  },
+  {
+    "title": "Reassess after a verified result",
+    "stem": "Actual use of the fictional SIM-N plan is confirmed. A repeat assessment still shows the target is unmet. The protocol permits considering a qualifying alternative once both checks are complete. What is the next action?",
+    "choices": [
+      "Continue the current plan because actual use is confirmed.",
+      "Declare the target met because the result was repeated.",
+      "Consider an alternative that meets the case criteria.",
+      "Choose any alternative without checking eligibility.",
+      "Postpone consideration until the current plan reaches the target."
+    ],
+    "answer": 2,
+    "rationale": "Actual use and the repeated unmet result satisfy both checks. The rule allows considering alternatives that meet the case criteria.",
+    "clo": "CLO 3"
+  }
+];
+
+return { approvedV1, pendingV1, simulatedV1 };
+})();
+const module14 = (() => {
+const { SIM_AI } = module3;
+const { starterSkill, templateSkill } = module5;
+const { approvedContent, pendingContent, simulatedContent } = module10;
+const { approvedV1, pendingV1, simulatedV1 } = module15;
+const { SEED_DATE, seedQuestionId } = module9;
+
+
+
+
+
+
+const thaiSeed = [...approvedContent, ...pendingContent];
+const stock = new Map([...approvedV1, ...pendingV1].map((original, index) => {
+  const id = seedQuestionId(index + 1);
+  return [id, {
+    original, translated: thaiSeed[index], skill:starterSkill(index),
+    status: index < approvedV1.length ? 'approved' : 'pending',
+    source: id === 'Q31' ? SIM_AI : 'Faculty authored'
+  }];
+}));
+// Match older wording only for untouched stock that is not referenced by a practice set.
+const previousThai = new Map([
+  ['Q24',{...thaiSeed[23],rationale:"SIM-Y ตรงเป้าหมายและใช้ร่วมกับ SIM-D ได้ตามกติกา จึงไม่ต้องเปลี่ยนการใช้ SIM-D"}],
+  ['Q31',{...thaiSeed[30],stem:thaiSeed[30].stem.replace("จากข้อมูลที่มี ยังระบุไม่ได้ว่ายาตัวใดน่าสงสัยกว่ากัน เภสัชกรควรบันทึกข้อสรุปใด?", "กติกาให้น้ำหนักกับทั้งสองตัวเท่ากันจากข้อมูลนี้ เภสัชกรควรบันทึกอย่างไร?")}]
+]);
+const mockDrafts = new Map(simulatedV1.map((original, index) =>
+  [original.title, { original, translated: simulatedContent[index], skill:templateSkill(index) }]));
+
+function sameContent(revision, original) {
+  return revision.title === original.title && revision.stem === original.stem
+    && revision.clo === original.clo && revision.answer === original.answer
+    && revision.rationale === original.rationale && revision.choices.length === original.choices.length
+    && revision.choices.every((choice, index) => choice === original.choices[index]);
+}
+
+function originalQuestion(question, revision) {
+  const seed = stock.get(question.id);
+  if (seed && revision.dataOrigin === 'SEED' && revision.updatedAt === SEED_DATE
+    && revision.status === seed.status && revision.source === seed.source && revision.approvalOrder === 0) {
+    const previous = previousThai.get(question.id);
+    return previous && sameContent(revision,previous) ? {...seed,original:previous} : seed;
+  }
+  if (revision.dataOrigin === 'DEMO_INTERACTION' && revision.source === SIM_AI && revision.status === 'draft') {
+    return mockDrafts.get(revision.title);
+  }
+}
+
+function restoreStockSkills(state) {
+  for (const question of state.questions) {
+    const revision = question.revisions[0];
+    if (revision?.id !== question.id + '.r1' || Object.hasOwn(revision,'skillLevel')) continue;
+    const seed = stock.get(question.id);
+    if (seed && revision.dataOrigin === 'SEED' && revision.source === seed.source &&
+      [seed.original,seed.translated,previousThai.get(question.id)].some(item => item && sameContent(revision,item))) {
+      Object.assign(revision,seed.skill);
+    } else if (revision.source === SIM_AI) {
+      const mock = [...mockDrafts.values()].find(item =>
+        sameContent(revision,item.original) || sameContent(revision,item.translated));
+      if (mock) Object.assign(revision,mock.skill);
+    }
+  }
+}
+
+function localizeSavedSeed(state) {
+  restoreStockSkills(state);
+  const referenced = new Set([...state.attempts,...(state.savedQuestions ?? [])].map(ref => ref.revisionId));
+  for (const session of state.sessions) {
+    for (const item of session.items) referenced.add(item.revisionId);
+  }
+
+  for (const question of state.questions) {
+    const [revision] = question.revisions;
+    // Bookmarks, practice sets and submissions keep the original revision wording and option indices.
+    if (question.revisions.length !== 1 || revision.id !== question.id + '.r1'
+      || revision.reviewNote || referenced.has(revision.id)) continue;
+
+    const entry = originalQuestion(question, revision);
+    if (!entry || !sameContent(revision, entry.original)) continue;
+    const { translated } = entry;
+    if (translated.clo !== revision.clo || translated.answer !== revision.answer
+      || translated.choices.length !== revision.choices.length) continue;
+
+    const { title, stem, choices, rationale } = translated;
+    Object.assign(revision, { title, stem, choices: [...choices], rationale });
+  }
+  return state;
+}
+
+return { localizeSavedSeed };
+})();
+const module16 = (() => {
+const { CLOS } = module3;
+const { activeRevision, pendingRevision, saveQuestion } = module4;
+
+
+
+const storedPlans = state => state.teachingPlans ?? [];
+const findPlan = (state,id) => storedPlans(state).find(plan => plan.id === id);
+const validClo = id => CLOS.some(clo => clo.id === id);
+
+function validPlanShelf(plans) {
+  return plans === undefined || (Array.isArray(plans) && plans.every(plan =>
+    /^TP\d+$/.test(plan?.id) && typeof plan.title === 'string' && Array.isArray(plan.topics) && plan.topics.length &&
+    plan.topics.every(topic => /^line-\d+$/.test(topic?.id) && typeof topic.title === 'string' &&
+      validClo(topic.clo) && typeof topic.profileKey === 'string' && typeof topic.source?.text === 'string' &&
+      ['conditions','activities'].every(key => Array.isArray(topic[key]) && topic[key].every(line => typeof line === 'string'))) &&
+    Array.isArray(plan.adjustments) && plan.adjustments.every(item => typeof item?.activity === 'string')));
+}
+
+function confirmTeachingPlan(state,title,entries) {
+  title = title.trim();
+  if (!title || title.length > 160) throw Error('ระบุชื่อแผนไม่เกิน 160 ตัวอักษร');
+  const topics = entries.filter(entry => entry.include).map(({topic,confirmed}) => {
+    if (!confirmed?.confirmed || !validClo(confirmed.clo) || !topic.title.trim() || topic.title.length > 100)
+      throw Error('ระบุชื่อและเลือก CLO ให้ครบทุกหัวข้อที่ต้องการบันทึก หรือเลือกข้ามหัวข้อนั้น');
+    return {
+      id:topic.id,title:topic.title,conditions:[...topic.conditions],activities:[...topic.activities],
+      clo:confirmed.clo,profileKey:confirmed.profileKey,source:topic.source
+    };
+  });
+  if (!topics.length) throw Error('เลือกอย่างน้อยหนึ่งหัวข้อก่อนยืนยันแผน');
+  const plans = state.teachingPlans ??= [];
+  const signature = JSON.stringify({title,topics});
+  const existing = plans.find(plan => JSON.stringify({title:plan.title,topics:plan.topics}) === signature);
+  if (existing) return existing;
+  const plan = {id:'TP' + (++state.sequence),title,topics,adjustments:[]};
+  plans.push(plan);
+  return plan;
+}
+
+function linkedQuestion(state,planId,topicId) {
+  return state.questions.find(question => question.revisions.some(revision =>
+    revision.planLink?.planId === planId && revision.planLink?.topicId === topicId));
+}
+
+function planQuestionRefs(state,planId,topicId) {
+  const question = linkedQuestion(state,planId,topicId);
+  const revision = question && activeRevision(question);
+  return revision?.planLink?.aligned &&
+    revision.planLink.planId === planId && revision.planLink.topicId === topicId
+    ? [{questionId:question.id,revisionId:revision.id}] : [];
+}
+
+function savePlanQuestion(state,data,id,submit,{origin,keepAlignment} = {}) {
+  const question = state.questions.find(item => item.id === id);
+  const previous = question && (pendingRevision(question) ?? activeRevision(question));
+  const link = previous?.planLink || origin;
+  if (!link) return saveQuestion(state,data,id,submit);
+  const plan = findPlan(state,link.planId);
+  const topic = plan?.topics.find(item => item.id === link.topicId);
+  if (!topic) throw Error('ไม่พบหัวข้อในแผน กรุณากลับไปเปิดแผนเดิม');
+  const linked = linkedQuestion(state,plan.id,topic.id);
+  if (linked && linked.id !== id) throw Error('หัวข้อนี้มีข้อสอบ ' + linked.id + ' แล้ว กรุณาเปิดข้อเดิม');
+  const material = previous && (previous.stem !== data.stem.trim() || previous.answer !== data.answer ||
+    previous.choices.some((choice,i) => choice !== data.choices[i]?.trim()));
+  const aligned = data.clo === topic.clo && Boolean(keepAlignment || (!material && previous?.planLink?.aligned));
+  const item = saveQuestion(state,data,id,submit);
+  pendingRevision(item).planLink = {
+    planId:plan.id,topicId:topic.id,planTitle:plan.title,topicTitle:topic.title,source:topic.source,aligned
+  };
+  return item;
+}
+
+function planScope(state,value) {
+  if (value === 'cohort') return {kind:'cohort'};
+  return state.students.some(student => student.id === value) ? {kind:'learner',studentId:value} : null;
+}
+
+const adjustmentFor = (plan,topicId,scope) =>
+  plan.adjustments.find(item => item.topicId === topicId && item.scope === scope);
+
+function savePlanAdjustment(state,planId,topicId,scope,action,activity) {
+  const plan = findPlan(state,planId);
+  if (!plan?.topics.some(topic => topic.id === topicId) || !planScope(state,scope) ||
+    !['accept','edit','keep'].includes(action) || activity.length > 3500 || (action !== 'keep' && !activity.trim()))
+    throw Error('ตรวจหัวข้อ ขอบเขต และข้อความกิจกรรมก่อนบันทึก (ไม่เกิน 3,500 ตัวอักษร)');
+  const existing = adjustmentFor(plan,topicId,scope);
+  const next = {topicId,scope,action,activity:activity.trim()};
+  if (existing) Object.assign(existing,next);
+  else plan.adjustments.push(next);
+  return next;
+}
+
+const adjustmentLabel = action => ({accept:'รับข้อเสนอ',edit:'แก้ก่อนใช้',keep:'คงเดิม'})[action] ?? 'ยังไม่ได้เลือก';
+
+function revisedPlanText(plan,scope) {
+  return [plan.title,'แผนปรับกิจกรรมการสอน · ' + (scope === 'cohort' ? 'ระดับกลุ่ม' : 'ระดับรายบุคคล'),
+    ...plan.topics.map(topic => {
+      const choice = adjustmentFor(plan,topic.id,scope);
+      return [topic.clo + ' | ' + topic.title, ...topic.conditions,
+        'การตัดสินใจของอาจารย์ — ' + adjustmentLabel(choice?.action),
+        ...((choice ? [choice.activity].filter(Boolean) : topic.activities).map(line => 'กิจกรรม — ' + line))
+      ].join('\n');
+    })
+  ].join('\n\n') + '\n';
+}
+
+return { storedPlans, findPlan, validPlanShelf, confirmTeachingPlan, linkedQuestion, planQuestionRefs, savePlanQuestion, planScope, adjustmentFor, savePlanAdjustment, adjustmentLabel, revisedPlanText };
+})();
+const module13 = (() => {
+const { BACKUP_FORMAT, BACKUP_LIMIT, verifyBackupState } = module2;
+const { STORAGE_KEY } = module3;
+const { createSeed, SEED_DATE } = module9;
+const { localizeSavedSeed } = module14;
+const { validRoomShelf } = module7;
+const { validPlanShelf } = module16;
+
+
+
+
+
+
+
+const BACKUP_KEY = STORAGE_KEY + '-last-good';
+const clone = value => JSON.parse(JSON.stringify(value));
+const pack = (state, generation, previous) => JSON.stringify({ generation, state, ...(previous && {previous}) });
+const temporaryWarning = 'กำลังใช้งานชั่วคราว เบราว์เซอร์บันทึกการเปลี่ยนแปลงไม่ได้ ข้อมูลที่เพิ่งทำอาจหายเมื่อโหลดหน้าใหม่';
+const recoveryWarning = 'เปิดข้อมูลที่บันทึกไว้ไม่ได้ ข้อมูลเดิมยังอยู่ การเปลี่ยนแปลงในโหมดกู้คืนจะอยู่ชั่วคราว';
+
+function isState(state) {
+  if (![1,2].includes(state?.version) || !validPlanShelf(state.teachingPlans) || !validRoomShelf(state.labRooms) || !Number.isSafeInteger(state.sequence) || !Number.isSafeInteger(state.questionNumber)
+    || !['questions','attempts','sessions','students'].every(key => Array.isArray(state[key]))
+    || !state.students.some(student => student?.id === 'S01' && typeof student.name === 'string')) return false;
+  const revisions = new Map();
+  for (const question of state.questions) {
+    if (!question?.id || !Array.isArray(question.revisions) ||
+      !question.revisions.every(item => item?.id && typeof item.stem === 'string' && Array.isArray(item.choices) && item.choices.length === 5)) return false;
+    const ids = new Set(question.revisions.map(item => item.id));
+    if ([question.activeRevisionId,question.workingRevisionId].some(id => id && !ids.has(id))) return false;
+    revisions.set(question.id, ids);
+  }
+  const validRef = item => revisions.get(item?.questionId)?.has(item.revisionId);
+  const saved = state.savedQuestions;
+  if (saved !== undefined && (!Array.isArray(saved) || saved.length > 300 ||
+    !saved.every(item => item && Object.keys(item).length === 2 && validRef(item)) || new Set(saved.map(item => item.revisionId)).size !== saved.length)) return false;
+  return state.attempts.every(item => validRef(item) && Number.isInteger(item.order)) &&
+    state.sessions.every(item => item?.responses && Array.isArray(item.items) && item.items.length &&
+      item.items.every(validRef) && Number.isInteger(item.index) && item.index >= 0 && item.index < item.items.length);
+}
+
+function migrate(state) {
+  if (state.version === 2) return state;
+  const seed = createSeed();
+  const seededIds = new Set(seed.attempts.map(item => item.id));
+  for (const attempt of state.attempts) attempt.dataOrigin = seededIds.has(attempt.id) ? 'SEED' : 'DEMO_INTERACTION';
+  // Preserve the exact revisions and option indices referenced by saved practice.
+  for (const question of state.questions) {
+    const baseline = seed.questions.find(item => item.id === question.id)?.revisions[0];
+    for (const revision of question.revisions) {
+      revision.dataOrigin = revision.updatedAt === SEED_DATE && baseline?.id === revision.id ? 'SEED' : 'DEMO_INTERACTION';
+      if (revision.source === 'AI mock · Simulated') revision.source = 'Predefined simulated AI';
+    }
+  }
+  const attempts = new Map(state.attempts.map(item => [item.id,item]));
+  for (const session of state.sessions) {
+    const last = session.items.length - 1;
+    const finalAttempt = attempts.get(session.responses[last]);
+    if (!session.completedAt && finalAttempt) session.completedAt = finalAttempt.at ?? session.startedAt;
+  }
+  state.version = 2;
+  return state;
+}
+
+function decode(raw, imported = false) {
+  const parsed = JSON.parse(raw,imported ? (key,value) => {
+    if (['__proto__','prototype','constructor'].includes(key)) throw Error('รูปแบบคีย์ในไฟล์สำรองไม่ถูกต้อง');
+    return value;
+  } : undefined);
+  if (imported && (!parsed || !Object.hasOwn(parsed,'generation') || !Object.hasOwn(parsed,'state') ||
+    (Object.hasOwn(parsed,'format') ? parsed.format !== BACKUP_FORMAT || parsed.version !== 4 ||
+      Object.keys(parsed).length !== 4 : Object.keys(parsed).length !== 2)))
+    throw Error('เลือกไฟล์สำรองข้อมูลทั้งหมดของ MasteryOS รุ่น V3 หรือ V4');
+  const enveloped = parsed && Object.hasOwn(parsed, 'generation');
+  const { generation, state } = enveloped ? parsed : { generation:0, state:parsed };
+  if (!Number.isSafeInteger(generation) || generation < 0 || !isState(state)) throw Error('อ่านข้อมูลสำรองชุดนี้ไม่ได้');
+  const previous = !imported && parsed.previous && Number.isSafeInteger(parsed.previous.generation) &&
+    parsed.previous.generation >= 0 && parsed.previous.generation < generation && isState(parsed.previous.state)
+    ? parsed.previous : undefined;
+  const current = localizeSavedSeed(migrate(state));
+  return {generation,state:imported ? verifyBackupState(current) : current,previous};
+}
+
+function readBackup(raw) {
+  if (typeof raw !== 'string' || new TextEncoder().encode(raw).length > BACKUP_LIMIT)
+    throw Error('ไฟล์สำรองต้องเป็น JSON ขนาดไม่เกิน 5 MB');
+  try { return decode(raw.replace(/^\uFEFF/,''),true).state; }
+  catch (error) {
+    throw Error(/[\u0e00-\u0e7f]/.test(error.message) ? error.message : 'อ่านไฟล์ JSON ไม่ได้หรือข้อมูลเสียหาย');
+  }
+}
+
+function backupText(state,generation = 0) {
+  return JSON.stringify({format:BACKUP_FORMAT,version:4,generation,state});
+}
+
+function openDemo(storage) {
+  return {
+    load() {
+      let raw;
+      try {
+        raw = storage.getItem(STORAGE_KEY);
+      } catch {
+        return {state:createSeed(), mode:'temporary', warning:temporaryWarning};
+      }
+      if (raw === null || raw === undefined) return {state:createSeed(), mode:'ready', generation:0, raw:null, warning:''};
+      try {
+        return { ...decode(raw), mode:'ready', raw, warning:'' };
+      } catch {
+        try {
+          const backup = storage.getItem(BACKUP_KEY);
+          return { ...decode(backup), mode:'recovery', warning:recoveryWarning };
+        } catch {
+          return {state:createSeed(), mode:'recovery', warning:recoveryWarning};
+        }
+      }
+    },
+    refresh(snapshot) {
+      if (snapshot.mode !== 'ready') return snapshot;
+      try {
+        const raw = storage.getItem(STORAGE_KEY) ?? null;
+        if (raw === null || raw === snapshot.raw) return snapshot;
+        const latest = this.load();
+        return latest.mode === 'ready' ? latest : snapshot;
+      } catch {
+        return snapshot;
+      }
+    },
+    backup(snapshot) {
+      if (snapshot.mode === 'recovery') {
+        const raw = storage.getItem(BACKUP_KEY);
+        decode(raw);
+        return raw;
+      }
+      return snapshot.previous ? pack(snapshot.state,snapshot.generation) :
+        snapshot.raw ?? pack(snapshot.state,snapshot.generation ?? 0);
+    },
+    commit(snapshot, change, { reset = false, restore, expected, requireRoomSpace = false, requireSpace = '' } = {}) {
+      const replacing = reset || restore !== undefined;
+      if (expected && (snapshot.raw !== expected.raw || snapshot.generation !== expected.generation))
+        return {snapshot,saved:false,blocked:'ข้อมูลเปลี่ยนหลังเปิดตัวอย่าง กรุณาตรวจอีกครั้งก่อนยืนยัน'};
+      const spaceMessage = requireSpace || (requireRoomSpace ? 'พื้นที่เบราว์เซอร์ไม่พอสำหรับบันทึกห้องทดลอง ข้อมูลเดิมยังอยู่' : '');
+      if (replacing && snapshot.mode !== 'ready') return {snapshot, saved:false, blocked:'คืนค่าไม่ได้ เพราะต้องอ่านและบันทึกข้อมูลได้ก่อน ข้อมูลปัจจุบันยังอยู่'};
+      if (snapshot.mode === 'ready') {
+        try {
+          const current = storage.getItem(STORAGE_KEY) ?? null;
+          if (current !== snapshot.raw) {
+            return {snapshot:this.load(), saved:false, blocked:'ข้อมูลเปลี่ยนจากอีกแท็บ โหลดข้อมูลล่าสุดให้แล้ว กรุณาลองอีกครั้ง'};
+          }
+        } catch {
+          if (replacing || spaceMessage) return {snapshot,saved:false,blocked:'ตรวจสอบพื้นที่บันทึกไม่ได้ ข้อมูลปัจจุบันยังอยู่'};
+          return this.commit({...snapshot,mode:'temporary',warning:temporaryWarning},change);
+        }
+      }
+      const draft = clone(snapshot.state);
+      const result = change(draft);
+      if (result === false) return {snapshot, saved:false, result};
+      let state = reset ? createSeed() : draft;
+      if (restore !== undefined) {
+        try {
+          if (!isState(restore)) throw Error();
+          state = verifyBackupState(clone(restore));
+        } catch {
+          return {snapshot,saved:false,blocked:'ข้อมูลที่จะกู้คืนไม่ครบหรือขัดกัน ข้อมูลปัจจุบันยังอยู่'};
+        }
+      }
+      if (snapshot.mode !== 'ready') return {snapshot:{...snapshot,state}, result, saved:false};
+      const generation = snapshot.generation + 1;
+      if (!Number.isSafeInteger(generation)) return {snapshot,saved:false,blocked:'หมายเลขรุ่นในเบราว์เซอร์เกินขอบเขต กรุณาสำรองข้อมูลไว้'};
+      // Store the undo snapshot with the replacement so they succeed or fail together.
+      const previous = replacing ? {generation:snapshot.generation,state:snapshot.state} : snapshot.previous;
+      const raw = pack(state,generation,previous);
+      try {
+        if (reset || (!replacing && snapshot.raw !== null)) storage.setItem(BACKUP_KEY,this.backup(snapshot));
+        if ((storage.getItem(STORAGE_KEY) ?? null) !== snapshot.raw) {
+          return {snapshot:this.load(), saved:false, blocked:'ข้อมูลเปลี่ยนจากอีกแท็บ โหลดข้อมูลล่าสุดให้แล้ว กรุณาลองอีกครั้ง'};
+        }
+        storage.setItem(STORAGE_KEY,raw);
+        return {snapshot:{state,generation,raw,previous,mode:'ready',warning:''}, result, saved:true};
+      } catch {
+        if (spaceMessage) return {snapshot,saved:false,blocked:spaceMessage};
+        return replacing
+          ? {snapshot, saved:false, blocked:'พื้นที่ไม่พอสำหรับแทนที่และเก็บสำเนาก่อนหน้า ข้อมูลปัจจุบันยังอยู่'}
+          : {snapshot:{...snapshot,state,mode:'temporary',warning:temporaryWarning}, result, saved:false};
+      }
+    }
+  };
+}
+
+return { BACKUP_KEY, readBackup, backupText, openDemo };
+})();
+const module17 = (() => {
+const { CLOS, COURSE, DEMO_STUDENT } = module3;
+const { level } = module4;
+
+
+
+const glyphs = {
+  bookmark: '<path d="M6 21V4h12v17l-6-4z"/>' ,
+  leafbook: '<path d="M12 20c-2.7-2-5.5-2.5-10-2V7c4.5-.5 7.3.4 10 3 2.7-2.6 5.5-3.5 10-3v11c-4.5-.5-7.3 0-10 2Zm0-10v10"/><path d="M13 8c0-4 2.3-6 7-6-1 3.5-3.5 5.7-7 6Z" fill="currentColor" stroke="none"/>' ,
+  cap: '<path d="m2 9 10-5 10 5-10 5L2 9Zm4 2v5c3.3 3 8.7 3 12 0v-5m4-2v6"/>',
+  dashboard: '<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/>',
+  route: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H16a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h7.5"/>',
+  practice: '<path d="M12.5 2 4 13h7l-.5 9L20 11h-7l-.5-9Z"/>',
+  mastery: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  chart: '<path d="M3 3v18h18M8 16v-3m5 3V8m5 8V5"/>',
+  book: '<path d="M12 5v15m0-15a8 8 0 0 0-8-1v14a8 8 0 0 1 8 2m0-15a8 8 0 0 1 8-1v14a8 8 0 0 0-8 2"/>',
+  queue: '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2m-6 5h6m-6 5h6"/>',
+  arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+  chevron: '<path d="m9 18 6-6-6-6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  user: '<circle cx="12" cy="8" r="3.4"/><path d="M5 20v-2a7 5 0 0 1 14 0v2"/>',
+  users: '<circle cx="9" cy="8" r="3.1"/><path d="M3 20v-2a6 4 0 0 1 12 0v2m1-15a3 3 0 0 1 0 6m1 3a4 4 0 0 1 4 4v2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  download: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>',
+  reset: '<path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/>',
+  sparkle: '<path d="M12 3c0 6-3 9-9 9 6 0 9 3 9 9 0-6 3-9 9-9-6 0-9-3-9-9Z"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
+  edit: '<path d="m4 16 11-11 4 4L8 20H4v-4Zm9-9 4 4"/>',
+  file: '<path d="M6 3h8l4 4v14H6V3Zm8 0v5h4m-9 4h6m-6 4h6"/>'
+};
+const icon = (name, size = 20) => '<svg aria-hidden="true" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' + glyphs[name] + '</svg>';
+
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+const letter = index => String.fromCharCode(65 + index);
+
+const pct = (value, empty = 'ยังไม่ประเมิน') => value === null ? empty : value.toFixed(1) + '%';
+const number = value => Number(value).toLocaleString('th-TH');
+const thaiDates = new Intl.DateTimeFormat('th-TH', {
+  day:'numeric', month:'short', year:'numeric', timeZone:'Asia/Bangkok'
+});
+const formatDate = value => Number.isFinite(Date.parse(value)) ? thaiDates.format(new Date(value)) : 'ไม่ระบุวันที่';
+const findClo = id => CLOS.find(clo => clo.id === id);
+const badge = (text, tone = 'neutral') => '<span class="badge ' + tone + '">' + esc(text) + '</span>';
+const cloChip = id => badge(id,findClo(id)?.color ?? 'neutral');
+const masteryBadge = value => {
+  const status = level(value);
+  return badge(status.name,status.tone);
+};
+const demoStudent = state => state.students.find(item => item.id === DEMO_STUDENT);
+const subjectArt = (name,classes = '') => '<span aria-hidden="true" class="subject-art art-' + esc(name) + ' ' + esc(classes) + '"></span>';
+
+const MENUS = {
+  student: [['dashboard','หน้าแรก','dashboard'],['journey','เส้นทางการเรียนรู้','route','เส้นทาง'],['practice','ฝึกทำโจทย์','practice','ฝึกโจทย์'],['mastery','ผลการเรียน','mastery']],
+  faculty: [['overview','ภาพรวม','dashboard'],['analytics','วิเคราะห์ราย CLO','chart','ราย CLO'],['bank','คลังข้อสอบ','book','คลังข้อสอบ'],['queue','ตรวจข้อสอบ','queue']]
+};
+const roleLabel = { student:'นักศึกษา', faculty:'อาจารย์' };
+
+function analysisNav(page) {
+  return '<nav class="analysis-nav" aria-label="มุมมองการวิเคราะห์">' +
+    [['analytics','ราย CLO','chart'],['learners','รายบุคคล','users'],['items','วิเคราะห์รายข้อ','chart']].map(([slug,label,glyph]) =>
+      '<a href="#faculty/' + slug + '"' + (slug === page ? ' aria-current="page"' : '') + '>' +
+      icon(glyph,18) + esc(label) + '</a>').join('') + '</nav>';
+}
+
+const routeLink = (role,page,label,classes = 'btn secondary',end = '') =>
+  '<a class="' + classes + '" href="#' + role + '/' + page + '">' + esc(label) + (end ? icon(end,17) : '') + '</a>';
+const button = (label,action,classes = 'btn primary',glyph = '',id = '') =>
+  '<button type="button" class="' + classes + '" data-action="' + action + '"' + (id ? ' data-id="' + esc(id) + '"' : '') + '>' +
+  (glyph ? icon(glyph,17) : '') + esc(label) + '</button>';
+
+function shell(role,page,content,pending,warning,recoveryAction = '',mode = 'ready') {
+  const storageNote = mode === 'ready' ? 'ผลฝึกเก็บในเบราว์เซอร์นี้เท่านั้น' : 'ผลฝึกรอบนี้อยู่ชั่วคราวในแท็บนี้';
+  const menu = MENUS[role];
+  const nav = menu.map(([slug,label,glyph,short]) =>
+    '<a class="nav-link" href="#' + role + '/' + slug + '"' + (page === slug ? ' aria-current="page"' :
+      (role === 'faculty' && ((['learners','items'].includes(page) && slug === 'analytics') || (['plan','rooms','data'].includes(page) && slug === 'overview'))) ||
+      (role === 'student' && page === 'rooms' && slug === 'dashboard') ? ' aria-current="location"' : '') +
+    '>' + icon(glyph,19) + '<span class="nav-full">' + esc(label) + '</span> <span class="nav-short">' +
+    esc(short ?? label) + '</span>' + (slug === 'queue' && pending ? ' <span class="nav-count">' + pending + '</span> <span class="sr-only">รายการรอตรวจ</span>' : '') +
+    '</a>').join('');
+  const switches = Object.entries(roleLabel).map(([value,label]) =>
+    '<a href="#' + value + '/' + MENUS[value][0][0] + '"' + (value === role ? ' aria-current="true"' : '') + '>' + esc(label) + '</a>').join('');
+  return '<header class="topbar"><div class="top-inner container"><div class="identity"><a class="wordmark" href="#' + role + '/' + menu[0][0] +
+    '"><span class="brand-symbol">' + icon('leafbook',26) + '</span><span>MasteryOS</span></a><span class="demo-label"><span aria-hidden="true"></span>ข้อมูลจำลอง</span></div>' +
+    '<nav class="navigation" aria-label="เมนู' + roleLabel[role] + '">' + nav + '</nav><nav class="role-switch" aria-label="สลับบทบาท">' + switches +
+    '</nav></div></header><main id="main" tabindex="-1" class="main page-' + page + '">' +
+    (warning ? '<div class="container"><div class="notice warning" role="status">' + icon('info',18) + '<span>' + esc(warning) + '</span>' + recoveryAction + '</div></div>' : '') +
+    content + '</main><footer class="site-footer container"><span>MasteryOS · AMEE</span><span>ข้อมูลจำลอง · ' + storageNote + '</span></footer>';
+}
+
+const heading = (title,description = '',actions = '') =>
+  '<div class="page-heading"><div><h1>' + esc(title) + '</h1>' + (description ? '<p>' + esc(description) + '</p>' : '') +
+  '</div>' + (actions ? '<div class="actions">' + actions + '</div>' : '') + '</div>';
+const cardHead = (title,description = '',end = '') =>
+  '<div class="card-head"><div><h2>' + esc(title) + '</h2>' + (description ? '<p>' + esc(description) + '</p>' : '') + '</div>' + end + '</div>';
+const empty = (title,description,action = '') =>
+  '<div class="empty"><span class="tile neutral">' + icon('file',22) + '</span><h3>' + esc(title) + '</h3><p>' + esc(description) + '</p>' + action + '</div>';
+
+return { icon, esc, letter, pct, number, formatDate, findClo, badge, cloChip, masteryBadge, demoStudent, subjectArt, MENUS, analysisNav, routeLink, button, shell, heading, cardHead, empty };
+})();
+const module1 = (() => {
+const { BACKUP_LIMIT } = module2;
+const { readBackup } = module13;
+const { button, esc, heading, number, routeLink } = module17;
+
+
+
+
+async function readBackupFile(file) {
+  if (!/\.json$/i.test(file.name) || !Number.isSafeInteger(file.size) || file.size < 1 || file.size > BACKUP_LIMIT)
+    throw Error('เลือกไฟล์สำรองข้อมูลทั้งหมด .json ขนาดไม่เกิน 5 MB');
+  const data = await file.arrayBuffer();
+  if (data.byteLength !== file.size) throw Error('ไฟล์สำรองอ่านได้ไม่ครบ ลองเลือกไฟล์อีกครั้ง');
+  let text;
+  try { text = new TextDecoder('utf-8',{fatal:true}).decode(data); }
+  catch { throw Error('ไฟล์สำรองต้องใช้ข้อความ JSON แบบ UTF-8'); }
+  return readBackup(text);
+}
+
+function totals(state) {
+  return [
+    ['แผนที่ยืนยัน',state.teachingPlans?.length ?? 0],
+    ['ข้อสอบในคลัง',state.questions.length],
+    ['ฉบับข้อสอบ',state.questions.reduce((sum,question) => sum + question.revisions.length,0)],
+    ['ห้องที่สร้าง',state.labRooms?.hosted.length ?? 0],
+    ['ห้องที่เข้าร่วม',state.labRooms?.joined.length ?? 0],
+    ['ชุดฝึกค้าง',state.sessions.filter(item => !item.completedAt).length],
+    ['ประวัติคำตอบเดโม',state.attempts.length],
+    ['ข้อที่บันทึกไว้',state.savedQuestions?.length ?? 0]
+  ];
+}
+
+function comparison(current,incoming) {
+  const counts = totals(incoming);
+  return `<table class="data-compare"><thead><tr><th scope="col">ข้อมูล</th><th scope="col">ปัจจุบัน</th><th scope="col">ที่จะกู้คืน</th></tr></thead><tbody>
+    ${totals(current).map(([label,count],i) => `<tr><th scope="row">${label}</th><td>${number(count)}</td><td>${number(counts[i][1])}</td></tr>`).join('')}</tbody></table>`;
+}
+
+function dataCenter(snapshot,preview,status) {
+  const ready = snapshot.mode === 'ready';
+  const canDownload = snapshot.mode !== 'recovery' || snapshot.generation !== undefined;
+  return heading('ศูนย์ข้อมูล','ย้ายข้อมูลเดโมทั้งหมดไปยังอีกเบราว์เซอร์ หรือย้อนกลับไปใช้ข้อมูลก่อนแทนที่',
+    routeLink('faculty','overview','กลับภาพรวม','btn quiet')) +
+    `<section class="card data-intro"><h2>ใช้ไฟล์สำรองของอาจารย์เท่านั้น</h2>
+      <p>ไฟล์นี้เก็บข้อมูลทั้งระบบในเบราว์เซอร์ รวมถึงคลังข้อสอบทุกฉบับ เฉลย แผน ห้อง และประวัติ ผู้ใช้เดโมสลับบทบาทได้โดยไม่มีการยืนยันตัวตน เก็บไฟล์ไว้กับอาจารย์ ห้ามส่งไฟล์นี้ให้ผู้ร่วมทดลองและห้ามใส่ข้อมูลผู้ป่วยหรือข้อมูลส่วนตัวจริง</p>
+      <dl class="data-file-types">
+        <div><dt>ไฟล์สำรองข้อมูลทั้งหมด</dt><dd><code>MasteryOS-backup.json</code> · ใช้ย้ายข้อมูลที่ศูนย์ข้อมูล</dd></div>
+        <div><dt>ไฟล์ชุดฝึก</dt><dd><code>MasteryOS-room-*.json</code> · อาจารย์ส่งให้ผู้เรียนจากหน้าห้อง</dd></div>
+        <div><dt>ไฟล์ผลการฝึก</dt><dd><code>MasteryOS-result-*.json</code> · ผู้เรียนส่งกลับให้อาจารย์นำเข้าที่ห้องเดิม</dd></div>
+      </dl>
+      ${canDownload ? button('สำรองข้อมูลทั้งหมด','data-export','btn primary','download') : ''}</section>
+    <div class="lab-two data-actions"><section class="card"><h2>กู้คืนข้อมูลทั้งหมด</h2>
+      ${ready ? `<label class="field">เลือกไฟล์สำรอง เช่น MasteryOS-backup.json (V3 หรือ V4)
+        <input id="data-file" type="file" accept=".json,application/json"></label>` :
+        '<p>เปิดข้อมูลปัจจุบันหรือพื้นที่บันทึกไม่ได้ การกู้คืนจะใช้ได้เมื่อเบราว์เซอร์อ่านและบันทึกได้ตามปกติ</p>'}
+      <p id="data-status" role="status">${esc(status)}</p>
+    </section><section class="card"><h2>ย้อนกลับหรือคืนค่าตัวอย่าง</h2>
+      <p>ระบบเก็บสำเนาก่อนการแทนที่หรือคืนค่าครั้งล่าสุดไว้ในเบราว์เซอร์นี้</p>
+      ${snapshot.previous ? button('ตรวจสำเนาก่อนหน้า','data-previous','btn secondary') : '<p class="muted">ยังไม่มีสำเนาก่อนแทนที่</p>'}
+      ${snapshot.previous ? button('ดาวน์โหลดสำเนาก่อนหน้า','data-download-previous','btn quiet','download') : ''}
+      ${ready ? button('คืนค่าข้อมูลจำลอง','reset','btn quiet','reset') : ''}
+    </section></div>` +
+    (preview && ready ? `<section id="data-preview" class="card" aria-labelledby="data-preview-heading">
+      <h2 id="data-preview-heading" tabindex="-1">ตรวจข้อมูลก่อนกู้คืน</h2><p>${esc(preview.name)}</p>
+      <p><strong>แทนที่ทั้งหมด ไม่รวมเข้าด้วยกัน</strong> ระบบเก็บข้อมูลปัจจุบันเป็นสำเนาก่อนหน้าเมื่อบันทึกสำเร็จ</p>
+      ${comparison(snapshot.state,preview.state)}
+      <div class="actions">${button('กู้คืนข้อมูลทั้งหมด','data-restore','btn primary')}
+        ${button('สำรองข้อมูลปัจจุบัน','data-export','btn secondary','download')}${button('ยกเลิก','data-cancel','btn quiet')}</div>
+    </section>` : '');
+}
+
+return { readBackupFile, dataCenter };
+})();
+const module20 = (() => {
+const { activeRevision, mastery } = module4;
+const { matchesQuestionScope, QUESTION_SKILLS, skillOf, UNCLASSIFIED_SKILL } = module5;
+
+
+
+const CHANGE_GROUPS = [
+  {id:'incorrect-correct',label:'ไม่ถูก → ถูก',tone:'teal'},
+  {id:'correct-correct',label:'ถูก → ถูก',tone:'blue'},
+  {id:'incorrect-incorrect',label:'ไม่ถูก → ยังไม่ถูก',tone:'neutral'},
+  {id:'correct-incorrect',label:'ถูก → ไม่ถูก',tone:'amber'}
+];
+
+function eligibleQuestions(state,filters) {
+  return state.questions.filter(question => {
+    const revision = activeRevision(question);
+    return revision?.status === 'approved' && matchesQuestionScope(revision,filters);
+  });
+}
+
+function masteryBySkill(state,studentIds,filters = {}) {
+  const eligible = eligibleQuestions(state,filters);
+  return [...QUESTION_SKILLS,UNCLASSIFIED_SKILL].flatMap(skill => {
+    if (filters.skillLevel && filters.skillLevel !== skill.id) return [];
+    const questions = eligible.filter(item => skillOf(activeRevision(item)) === skill.id);
+    if (skill.id === UNCLASSIFIED_SKILL.id && !questions.length && !filters.skillLevel) return [];
+    const {correct,assessed,available,percent} = mastery({...state,questions},studentIds);
+    return [{...skill,correct,assessed,available,mastery:percent,coverage:available ? assessed / available * 100 : null}];
+  });
+}
+
+function repeatProgress(state,studentIds,filters = {}) {
+  const ids = new Set(studentIds);
+  const current = new Map(eligibleQuestions(state,filters).map(question => [question.id,activeRevision(question)]));
+  const pairs = new Map();
+  for (const attempt of state.attempts) {
+    if (attempt.dataOrigin !== 'DEMO_INTERACTION' || !ids.has(attempt.studentId)
+      || current.get(attempt.questionId)?.id !== attempt.revisionId) continue;
+    const key = JSON.stringify([attempt.studentId,attempt.questionId,attempt.revisionId]);
+    const pair = pairs.get(key);
+    if (!pair) pairs.set(key,{first:attempt,last:attempt,count:1});
+    else {
+      if (attempt.order < pair.first.order) pair.first = attempt;
+      if (attempt.order > pair.last.order) pair.last = attempt;
+      pair.count++;
+    }
+  }
+  const cases = [];
+  for (const {first,last,count} of pairs.values()) {
+    if (count < 2) continue;
+    const revision = current.get(first.questionId);
+    const result = correct => correct ? 'correct' : 'incorrect';
+    cases.push({
+      studentId:first.studentId,questionId:first.questionId,revisionId:revision.id,
+      clo:revision.clo,skillLevel:skillOf(revision),title:revision.title,
+      firstCorrect:first.correct,lastCorrect:last.correct,lastOrder:last.order,
+      transition:result(first.correct) + '-' + result(last.correct)
+    });
+  }
+  cases.sort((a,b) => b.lastOrder - a.lastOrder);
+  const firstCorrect = cases.filter(item => item.firstCorrect).length;
+  const latestCorrect = cases.filter(item => item.lastCorrect).length;
+  const difference = latestCorrect - firstCorrect;
+  return {
+    count:cases.length,firstCorrect,latestCorrect,difference,percentagePoints:cases.length >= 3 ? difference / cases.length * 100 : null,
+    groups:CHANGE_GROUPS.map(group => ({...group,items:cases.filter(item => item.transition === group.id)}))
+  };
+}
+
+function suggestedRetry(state,studentId,filters = {}) {
+  const eligible = new Map(eligibleQuestions(state,filters).map(question => [question.id,question.activeRevisionId]));
+  let recent;
+  for (const attempt of state.attempts) {
+    if (attempt.studentId !== studentId || eligible.get(attempt.questionId) !== attempt.revisionId) continue;
+    const interacted = attempt.dataOrigin === 'DEMO_INTERACTION';
+    const previousInteraction = recent?.dataOrigin === 'DEMO_INTERACTION';
+    if (!recent || (interacted && !previousInteraction) ||
+      (interacted === previousInteraction && attempt.order > recent.order)) recent = attempt;
+  }
+  return recent?.questionId ?? null;
+}
+
+return { CHANGE_GROUPS, masteryBySkill, repeatProgress, suggestedRetry };
+})();
+const module19 = (() => {
+const { CLOS, DEMO_STUDENT } = module3;
+const { QUESTION_SKILLS, UNCLASSIFIED_SKILL, skillInfo, skillLabel, skillOf } = module5;
+const { masteryBySkill, repeatProgress, suggestedRetry } = module20;
+const { badge, button, cloChip, esc, pct } = module17;
+
+
+
+
+
+const skillShortcut = () => button('ดูระดับและการฝึกซ้ำ','jump-to-skills','btn secondary','down');
+
+const skillTag = revision => badge(skillLabel(skillOf(revision)),skillInfo(skillOf(revision)).tone);
+
+function skillOptions(selected,{empty = 'เลือกระดับโจทย์',unclassified = false} = {}) {
+  const options = unclassified ? [...QUESTION_SKILLS,UNCLASSIFIED_SKILL] : QUESTION_SKILLS;
+  return `<option value="">${esc(empty)}</option>${options.map(skill =>
+    `<option value="${skill.id}"${skill.id === selected ? ' selected' : ''}>${esc(skillLabel(skill.id))}</option>`).join('')}`;
+}
+
+function skillRows(rows,unit) {
+  return `<ul class="skill-metrics">${rows.map(row => `<li>
+    <h3><span class="badge ${row.tone}">${esc(skillLabel(row.id))}</span></h3>
+    ${!row.available ? '<p class="muted">ยังไม่มีข้อสอบที่อนุมัติระดับนี้</p>' : `<dl><div><dt>คะแนนความเข้าใจ</dt><dd><strong>${pct(row.mastery)}</strong><small>ถูกล่าสุด ${row.correct}/${row.assessed} ${unit}</small></dd></div>
+    <div><dt>ความครอบคลุม</dt><dd><strong>${pct(row.coverage,'ไม่มีข้อสอบ')}</strong><small>ประเมิน ${row.assessed}/${row.available} ${unit}</small></dd></div></dl>`}
+  </li>`).join('')}</ul>`;
+}
+
+function changes(state,ids,context,filters,candidate,assessed) {
+  const report = repeatProgress(state,ids,filters);
+  if (!report.count) {
+    let hint;
+    if (context === 'student') {
+      hint = candidate ? 'ลองใน 1 นาที · กดฝึกซ้ำหนึ่งข้อด้านบน ส่งคำตอบ แล้วกดฝึกข้อนี้อีกครั้ง'
+        : 'เริ่มจากฝึกตามตัวกรอง แล้วกดฝึกข้อนี้อีกครั้งจากผลชุด';
+    } else if (context === 'cohort') {
+      hint = assessed ? 'คู่เปรียบเทียบปรากฏเมื่อผู้เรียนคนเดิมส่งข้อเดิมในฉบับปัจจุบันอย่างน้อยสองครั้ง'
+        : 'ให้ผู้เรียนเริ่มฝึกตามตัวกรองก่อน แล้วฝึกข้อเดิมอีกครั้งเพื่อเก็บคู่เปรียบเทียบ';
+    } else if (ids[0] === DEMO_STUDENT) {
+      hint = candidate ? 'สลับเป็นนักศึกษา เปิดผลการเรียน แล้วใช้ทางลัดฝึกซ้ำหนึ่งข้อ'
+        : 'สลับเป็นนักศึกษา เปิดผลการเรียน แล้วฝึกตามตัวกรองก่อนลองข้อเดิมจากผลชุด';
+    } else {
+      hint = 'ผู้เรียนคนนี้เป็นข้อมูลตัวอย่าง การฝึกในเดโมใช้โปรไฟล์ S01';
+    }
+    return `<div class="repeat-empty"><strong>ยังไม่มีข้อมูลเปรียบเทียบ</strong><p>${hint}</p></div>`;
+  }
+  const delta = report.difference;
+  const sign = delta > 0 ? '+' : '';
+  const unit = context === 'cohort' ? 'คู่ผู้เรียน–ข้อสอบ' : 'ข้อ';
+  const change = report.percentagePoints === null
+    ? (delta > 0 ? 'ถูกเพิ่มขึ้น ' + delta + ' ' + unit : delta < 0 ? 'ถูกน้อยลง ' + Math.abs(delta) + ' ' + unit : 'จำนวนข้อที่ตอบถูกเท่าเดิม')
+    : sign + report.percentagePoints.toFixed(1) + ' จุดเปอร์เซ็นต์';
+  return `<div class="repeat-summary"><dl>
+    <div><dt>ถูกครั้งแรก</dt><dd>${report.firstCorrect}/${report.count}</dd></div>
+    <div><dt>ถูกครั้งล่าสุด</dt><dd>${report.latestCorrect}/${report.count}</dd></div>
+    <div><dt>ผลต่างใน ${report.count} ${unit}ที่เทียบได้</dt><dd>${change}</dd></div></dl>
+    <p class="muted">${report.count < 3 ? 'แสดงการเปลี่ยนแปลงรายข้อ ข้อมูลยังน้อยสำหรับดูแนวโน้ม' : 'ใช้เพื่อทบทวนข้อที่ฝึกซ้ำในเดโม ผลนี้ไม่ใช้สรุปผลสัมฤทธิ์'}</p></div>
+    <div class="repeat-groups">${report.groups.map(group => group.items.length
+      ? `<details${report.count < 3 ? ' open' : ''}><summary>${badge(group.label,group.tone)} <strong>${group.items.length} ${unit}</strong></summary>
+      <ul>${group.items.map(item => `<li><span>${context === 'cohort' ? esc(item.studentId) + ' · ' : ''}<strong>${esc(item.questionId)}</strong> ${esc(item.title)}</span>
+        <span class="question-meta">${cloChip(item.clo)}${badge(skillLabel(item.skillLevel),skillInfo(item.skillLevel).tone)}</span></li>`).join('')}</ul></details>`
+      : `<div class="repeat-zero">${badge(group.label,group.tone)} <span>0</span></div>`).join('')}</div>`;
+}
+
+function skillPanelResults(state,ids,context,filters) {
+  const isStudent = context === 'student';
+  const unit = context === 'cohort' ? 'คู่ผู้เรียน–ข้อสอบ' : 'ข้อ';
+  const rows = masteryBySkill(state,ids,filters);
+  const count = rows.reduce((total,row) => total + row.available,0);
+  const candidate = context !== 'cohort' && ids[0] === DEMO_STUDENT && count > 0 && suggestedRetry(state,ids[0],filters);
+  const assessed = rows.reduce((total,row) => total + row.assessed,0);
+  return `<section aria-labelledby="skill-score-heading"><h3 id="skill-score-heading">ผลแยกตามระดับโจทย์</h3>
+    ${count ? skillRows(rows,unit) : '<p class="notice skill-empty">ยังไม่มีข้อสอบที่อนุมัติสำหรับตัวกรองนี้ ลองเลือกทุกระดับหรือเปลี่ยน CLO</p>'}
+    ${isStudent ? `<div class="actions skill-actions"><button type="submit" class="btn primary" form="skill-filter-form"${count ? '' : ' disabled'}>ฝึกตามตัวกรอง</button>
+      ${count ? `<span class="muted">พร้อมฝึก ${count} ข้อ · ชุดละไม่เกิน 5 ข้อ</span>` : ''}</div>` : ''}</section>
+    ${count ? `<section class="repeat-section" aria-labelledby="repeat-heading">
+      <div class="card-head"><div><h3 id="repeat-heading">การเปลี่ยนแปลงจากการฝึกซ้ำ</h3><p>เทียบครั้งแรกกับครั้งล่าสุดที่ส่งเองในข้อฉบับเดียวกัน โดยไม่นับข้อมูลตั้งต้น</p></div>
+      ${isStudent && candidate ? button('ฝึกซ้ำหนึ่งข้อ · ' + candidate,'retry-question','btn secondary','',candidate) : ''}</div>
+      ${changes(state,ids,context,filters,candidate,assessed)}
+    </section>` : ''}`;
+}
+
+function skillPanel(state,ids,context,filters = {}) {
+  return `<section class="card skill-panel" aria-labelledby="skill-heading">
+    <div class="card-head"><div><h2 id="skill-heading" tabindex="-1">ระดับโจทย์และพัฒนาการ</h2><p>ดูทักษะที่ข้อสอบประเมิน และดูผลจากคำตอบที่ส่งซ้ำแยกกัน</p></div></div>
+    <details class="skill-guide"><summary>อ่านระดับโจทย์และคะแนนอย่างไร</summary>
+      <p>ระดับเป็นกรอบสาธิตสำหรับทักษะที่โจทย์ประเมิน แต่ละ CLO มีได้ทุกระดับ ระดับโจทย์แยกจากคะแนนของผู้เรียน และไม่ได้วัดความยากของข้อสอบ</p>
+      <ul>${QUESTION_SKILLS.map(skill => `<li><strong>${esc(skillLabel(skill.id))}</strong> · ${esc(skill.description)}</li>`).join('')}</ul>
+      <p>คะแนนและความครอบคลุมใช้คำตอบล่าสุดรวมข้อมูลตัวอย่าง ข้อที่ยังไม่จัดระดับยังนับในคะแนนรวม ส่วนการฝึกซ้ำเทียบคำตอบที่ส่งเองอย่างน้อยสองครั้งในข้อสอบฉบับปัจจุบัน ผลนี้ใช้ทบทวนการฝึกและยังไม่ยืนยันสมรรถนะถาวร</p>
+    </details>
+    <form id="skill-filter-form" class="skill-filters" data-form="skill-practice">
+      <label class="field">ผลลัพธ์การเรียนรู้<select id="skill-clo" name="clo"><option value="">ทุก CLO</option>
+      ${CLOS.map(clo => `<option value="${clo.id}"${filters.clo === clo.id ? ' selected' : ''}>${esc(clo.id + ' · ' + clo.name)}</option>`).join('')}</select></label>
+      <label class="field">ระดับของโจทย์<select id="skill-filter" name="skillLevel">${skillOptions(filters.skillLevel,{empty:'ทุกระดับ',unclassified:true})}</select></label>
+      ${button('ล้างตัวกรอง','clear-skill-filters','btn quiet')}
+      <p class="form-error" data-error role="alert" tabindex="-1"></p>
+    </form>
+    <p id="skill-update" class="sr-only" role="status" aria-atomic="true"></p>
+    <div id="skill-results">${skillPanelResults(state,ids,context,filters)}</div>
+  </section>`;
+}
+
+return { skillShortcut, skillTag, skillOptions, skillPanelResults, skillPanel };
+})();
+const module18 = (() => {
+const { CLOS, studentName } = module3;
+const { activeRevision, latestAttempts } = module4;
+const { matchesQuestionScope } = module5;
+const { findPlan } = module16;
+const { skillOptions, skillTag } = module19;
+const { analysisNav, button, cloChip, esc, heading, icon, letter, pct, routeLink } = module17;
+
+
+
+
+
+
+
+const itemFilters = () => ({search:'',clo:'',skillLevel:'',person:'',missed:''});
+const itemScope = (state,filters) => state.students.filter(person => !filters.person || person.id === filters.person);
+
+function itemEvidence(state,ids) {
+  const attempts = new Map();
+  for (const answer of latestAttempts(state,ids).values()) {
+    const list = attempts.get(answer.questionId) ?? [];
+    list.push(answer);
+    attempts.set(answer.questionId,list);
+  }
+  return state.questions.flatMap(question => {
+    const revision = activeRevision(question);
+    if (revision?.status !== 'approved') return [];
+    const list = attempts.get(question.id) ?? [];
+    const choices = revision.choices.map((_,index) => list.filter(answer => answer.answer === index).length);
+    const correct = list.filter(answer => answer.correct).length;
+    return [{id:question.id,revision,choices,correct,assessed:list.length,available:ids.length,missed:list.length - correct,
+      seed:list.filter(item => item.dataOrigin === 'SEED').length}];
+  });
+}
+
+function filteredItems(state,filters) {
+  const query = filters.search.trim().toLowerCase();
+  return itemEvidence(state,itemScope(state,filters).map(person => person.id))
+    .filter(item => matchesQuestionScope(item.revision,filters) && (!filters.missed || item.missed > 0) &&
+      [item.id,item.revision.id,item.revision.title,item.revision.stem].some(value => value.toLowerCase().includes(query)))
+    .sort((a,b) => b.missed - a.missed || Number(b.assessed > 0) - Number(a.assessed > 0) ||
+      a.id.localeCompare(b.id,'en',{numeric:true}));
+}
+
+function optionReport(choices,counts,total,key) {
+  return `<ol class="item-options">${choices.map((choice,i) => {
+    const share = total ? counts[i] / total * 100 : null;
+    return `<li><p><strong>${letter(i)}.</strong> ${esc(choice)}${i === key ? ' <strong class="item-key">' + icon('check',16) + ' เฉลย</strong>' : ''}</p>
+      <p class="item-share">เลือก ${counts[i]} คน${share === null ? '' : ' · ' + pct(share)}</p>
+      <div class="outcome-track" aria-hidden="true"><span class="${i === key ? 'teal' : 'blue'}" style="width:${share ?? 0}%"></span></div></li>`;
+  }).join('')}</ol>`;
+}
+
+function itemOutcome(item,individual) {
+  const {correct,assessed,available} = item;
+  if (individual) {
+    const label = !assessed ? 'ยังไม่ประเมิน' : correct ? 'ตอบถูก' : 'ยังไม่ถูก';
+    const tone = !assessed ? 'unassessed' : correct ? 'correct' : 'missed';
+    return `<span class="item-status ${tone}">${label}</span>`;
+  }
+  if (!available) return '<span class="item-status unassessed">ยังไม่ประเมิน</span>';
+  const parts = [
+    {label:'ตอบถูก',tone:'correct',count:correct},
+    {label:'ยังไม่ถูก',tone:'missed',count:assessed - correct},
+    {label:'ยังไม่ประเมิน',tone:'unassessed',count:available - assessed}
+  ];
+  const labels = assessed ? parts : parts.slice(-1);
+  return `<span class="item-outcome">
+    <span class="item-outcome-labels">${labels.map(part =>
+      `<span><i class="${part.tone}" aria-hidden="true"></i>${part.label} ${part.count} คน</span>`).join(' ')}</span>
+    <span class="item-distribution" aria-hidden="true">${parts.filter(part => part.count > 0).map(part =>
+      `<span class="${part.tone}" style="flex-grow:${part.count}"></span>`).join('')}</span>
+  </span>`;
+}
+
+const option = (id,text,value) => `<option value="${esc(id)}"${id === value ? ' selected' : ''}>${esc(text)}</option>`;
+
+function itemCard(state,item,filters) {
+  const {id,revision,assessed,correct,available,missed,seed,choices} = item;
+  const plan = revision.planLink && findPlan(state,revision.planLink.planId);
+  const frequent = choices.reduce((best,count,index) => index !== revision.answer && count > (choices[best] ?? 0) ? index : best,-1);
+  const next = !assessed ? 'ลองเก็บคำตอบเพื่อดูว่าควรทบทวนส่วนใด'
+    : missed ? `ชวนผู้เรียนอธิบายเหตุผลที่เลือกข้อ ${letter(frequent)} แล้วเทียบกับเงื่อนไขของโจทย์`
+    : 'ลองเปลี่ยนเงื่อนไขแล้วให้ผู้เรียนอธิบายว่าคำตอบจะเปลี่ยนหรือไม่';
+  const unit = filters.person ? 'ข้อ' : 'คน';
+  return `<details class="item-card card"><summary class="item-summary">
+    <span class="item-expand">${icon('chevron',17)}</span>
+    <span class="item-heading"><strong>${esc(revision.title)}</strong>
+      <span class="question-meta">${cloChip(revision.clo)}${skillTag(revision)}<small>${esc(revision.id)}</small></span></span>
+    ${itemOutcome(item,Boolean(filters.person))}
+    </summary><div class="item-body">
+    <p class="item-detail-metrics">${assessed ? `ความเข้าใจ ${pct(correct / assessed * 100)} · ตอบถูก ${correct}/${assessed} ${unit} · ` : ''}ประเมินแล้ว ${assessed}/${available} ${unit}</p>
+    <p>${revision.dataOrigin === 'SEED' ? 'ข้อสอบตัวอย่างตั้งต้น' : 'ข้อสอบที่เพิ่มหรือแก้ในเดโม'} · คำตอบล่าสุดจากข้อมูลตั้งต้น ${seed} และจากการทดลอง ${assessed - seed}</p>
+    <p class="question-stem">${esc(revision.stem)}</p>${optionReport(revision.choices,choices,assessed,revision.answer)}
+    <p><strong>เหตุผล</strong> ${esc(revision.rationale)}</p><p><strong>ชวนทบทวน</strong> ${next}</p>
+    <div class="actions">${button('ดูในคลังข้อสอบ','item-bank','btn quiet','book',id)}
+      ${filters.person ? routeLink('faculty','learners/' + encodeURIComponent(filters.person),'ดูผลผู้เรียน','btn quiet') : ''}
+      ${plan ? routeLink('faculty','plan/' + encodeURIComponent(plan.id) + '/questions','ดูแผนที่เกี่ยวข้อง','btn quiet') : ''}
+      ${button('ใช้ข้อนี้สร้างห้อง','item-room','btn secondary','',id + ':' + revision.id)}</div></div></details>`;
+}
+
+function itemResults(state,filters) {
+  const rows = filteredItems(state,filters);
+  return `<p class="results-count" role="status">พบ ${rows.length} ข้อ</p>` +
+    (rows.length ? rows.map(item => itemCard(state,item,filters)).join('') : '<p>ไม่พบข้อที่ตรงกับตัวกรอง ลองเปลี่ยนคำค้นหรือตัวเลือก</p>');
+}
+
+function facultyItems(state,filters) {
+  return heading('วิเคราะห์รายข้อ','ใช้คำตอบล่าสุดที่ส่งในข้อสอบฉบับอนุมัติปัจจุบัน ข้อมูลตั้งต้นมาจากตัวอย่างจำลอง',
+    button('ส่งออก CSV รายข้อ','item-csv','btn secondary','download') + button('พิมพ์ / บันทึก PDF','print-report','btn secondary')) +
+    analysisNav('items') + `<div class="item-filters">
+      <label class="field">ค้นข้อสอบ<input id="item-search" type="search" maxlength="150" value="${esc(filters.search)}"></label>
+      <label class="field">ผลลัพธ์การเรียนรู้<select id="item-clo">${option('','ทุก CLO',filters.clo)}${CLOS.map(clo => option(clo.id,clo.id,filters.clo)).join('')}</select></label>
+      <label class="field">ระดับโจทย์<select id="item-skill">${skillOptions(filters.skillLevel,{empty:'ทุกระดับ',unclassified:true})}</select></label>
+      <label class="field">ผู้เรียน<select id="item-person">${option('','รวมทั้งกลุ่ม',filters.person)}${state.students.map(person =>
+        option(person.id,person.id + ' · ' + studentName(person),filters.person)).join('')}</select></label>
+      <label class="field">ผลล่าสุด<select id="item-missed">${option('','ทุกข้อ',filters.missed)}${option('yes','ยังตอบพลาด',filters.missed)}</select></label>
+    </div><div id="item-results">${itemResults(state,filters)}</div>`;
+}
+
+function itemsCsv(rows,filters) {
+  const header = ['question_id','revision_id','clo','skill_level','scope','correct','assessed','eligible','missed',
+    'seed_latest','trial_latest','choice_a','choice_b','choice_c','choice_d','choice_e'];
+  const cell = value => '"' + String(value ?? '').replace(/^[\s]*[=+@-]/,'\'$&').replaceAll('"','""') + '"';
+  return '\ufeff' + [header,...rows.map(item => [
+    item.id,item.revision.id,item.revision.clo,item.revision.skillLevel || 'unclassified',filters.person || 'GROUP',
+    item.correct,item.assessed,item.available,item.missed,item.seed,item.assessed - item.seed,...item.choices
+  ])].map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
+return { itemFilters, itemScope, itemEvidence, filteredItems, optionReport, itemOutcome, itemResults, facultyItems, itemsCsv };
+})();
+const module22 = (() => {
+const { CLOS } = module3;
+const { activeRevision, mastery } = module4;
+const { QUESTION_SKILLS, skillLabel } = module5;
+const { findPlan } = module16;
+const { questionSnapshot } = module8;
+const { masteryBySkill, repeatProgress } = module20;
+
+
+
+
+
+
+
+function projectRoom(book,players) {
+  const questions = book.questions.map(item => ({
+    id:item.questionId,activeRevisionId:item.revisionId,revisions:[{...item,id:item.revisionId,status:'approved'}]
+  }));
+  const attempts = [];
+  const latestActions = [];
+  for (const player of players) {
+    const latest = new Map();
+    let order = 0;
+    for (const round of player.rounds) {
+      for (const event of round.answers) {
+        const item = book.questions[event.position];
+        latest.set(item.questionId,event.choice);
+        if (event.choice !== null) attempts.push({
+          studentId:player.playerId,questionId:item.questionId,revisionId:item.revisionId,
+          answer:event.choice,correct:event.choice === item.answer,order:++order,dataOrigin:'DEMO_INTERACTION'
+        });
+      }
+    }
+    for (const [questionId,choice] of latest) latestActions.push({questionId,choice});
+  }
+  return {questions,attempts,latestActions};
+}
+
+function roomReport(book,players) {
+  const ids = players.map(player => player.playerId);
+  const data = projectRoom(book,players);
+  const stats = mastery(data,ids);
+  const stateCounts = (questionIds,available,assessed) => {
+    const observed = data.latestActions.filter(item => questionIds.has(item.questionId));
+    return {
+      unanswered:available - observed.length,
+      skipped:observed.filter(item => item.choice === null).length,
+      unassessed:available - assessed
+    };
+  };
+  const allIds = new Set(book.questions.map(item => item.questionId));
+  const latestByQuestion = new Map(book.questions.map(item => [item.questionId,new Map()]));
+  for (const attempt of data.attempts) {
+    latestByQuestion.get(attempt.questionId).set(attempt.studentId,attempt);
+  }
+  const questions = book.questions.map((item,index) => {
+    const latest = latestByQuestion.get(item.questionId);
+    const choices = [...latest.values()];
+    const correct = choices.filter(item => item.correct).length;
+    const choiceCounts = item.choices.map((_,index) => choices.filter(answer => answer.answer === index).length);
+    const latestMissed = data.latestActions.filter(action => action.questionId === item.questionId &&
+      action.choice !== null && action.choice !== item.answer).length;
+    return {
+      ...item,number:index + 1,correct,choiceCounts,latestMissed,assessed:latest.size,available:ids.length,
+      ...stateCounts(new Set([item.questionId]),ids.length,latest.size)
+    };
+  });
+  const priority = questions.filter(item => item.correct < item.assessed || item.unassessed > 0 || item.skipped > 0)
+    .sort((a,b) => {
+      const gap = item => item.assessed ? 1 - item.correct / item.assessed : -1;
+      return gap(b) - gap(a) || a.number - b.number;
+    });
+  return {
+    ...stats,...stateCounts(allIds,stats.available,stats.assessed),
+    bySkill:masteryBySkill(data,ids),repeat:repeatProgress(data,ids),questions,priority,
+    submittedAnswers:data.attempts.length
+  };
+}
+
+const cell = value => '"' + String(value ?? '').replaceAll('"','""') + '"';
+const numeric = value => value === null ? '' : value.toFixed(1);
+
+function roomCsv(book,players) {
+  const headers = ['row_type','room_id','checksum','player_id','segment','segment_id','question_id','revision_id',
+    'correct_count','assessed_count','eligible_count','mastery_pct','coverage_pct','unanswered_count','latest_skip_count',
+    'unassessed_count','repeat_count','correct_first','correct_latest','change_pp'];
+  const lines = [headers.map(cell).join(',')];
+  const write = (kind,id,segment,segmentId,metric,change,item) => {
+    lines.push([
+      kind,book.roomId,book.checksum,id,segment,segmentId,item?.questionId,item?.revisionId,
+      metric.correct,metric.assessed,metric.available,
+      numeric(metric.assessed ? metric.correct / metric.assessed * 100 : null),
+      numeric(metric.available ? metric.assessed / metric.available * 100 : null),
+      metric.unanswered,metric.skipped,metric.available - metric.assessed,
+      change?.count,change?.firstCorrect,change?.latestCorrect,numeric(change?.percentagePoints ?? null)
+    ].map(cell).join(','));
+  };
+  function append(kind,id,people) {
+    const report = roomReport(book,people);
+    write(kind,id,'OVERALL','',report,report.repeat);
+    for (const item of report.byClo) write(kind,id,'CLO',item.id,item);
+    for (const item of report.bySkill) write(kind,id,'SKILL',item.id,item);
+    for (const item of report.questions) write(kind,id,'QUESTION',item.number,item,null,item);
+  }
+  append('ROOM','',players);
+  for (const player of [...players].sort((a,b) => a.playerId.localeCompare(b.playerId))) append('PLAYER',player.playerId,[player]);
+  return '\ufeff' + lines.join('\r\n') + '\r\n';
+}
+
+function roomDistribution(book) {
+  return {
+    clos:CLOS.map(clo => ({name:clo.id,count:book.questions.filter(item => item.clo === clo.id).length})).filter(item => item.count),
+    skills:[...QUESTION_SKILLS.map(skill => skill.id),'unclassified'].map(id => ({
+      name:skillLabel(id),count:book.questions.filter(item => item.skillLevel === id).length
+    })).filter(item => item.count)
+  };
+}
+
+const practiceByClo = {
+  'CLO 1':'ให้วาดลูกศรเชื่อมเหตุและผลในแบบจำลอง แล้วลองอธิบายว่าเมื่อเปลี่ยนเงื่อนไขหนึ่ง ผลจะเปลี่ยนอย่างไร',
+  'CLO 2':'ให้เรียงเหตุการณ์หรือจัดข้อมูลเป็นหลักฐานสนับสนุนและหลักฐานคัดค้าน แล้วเลือกข้อมูลที่ต้องหาเพิ่ม',
+  'CLO 3':'ให้ทำตารางเทียบทางเลือกกับเกณฑ์ แล้วอธิบายว่าหากเปลี่ยนข้อจำกัดหนึ่ง จะยังเลือกแบบเดิมหรือไม่'
+};
+
+function matchingRoomPlan(state,item) {
+  const question = state?.questions.find(entry => entry.id === item.questionId);
+  const revision = question && activeRevision(question);
+  const link = revision?.planLink;
+  const exact = revision?.status === 'approved' && revision.id === item.revisionId &&
+    JSON.stringify(questionSnapshot(question.id,revision)) === JSON.stringify(item);
+  const plan = exact && link?.aligned && findPlan(state,link.planId);
+  const topic = plan && plan.topics.find(entry => entry.id === link.topicId && entry.clo === item.clo);
+  return topic ? {id:plan.id,title:plan.title,topic:topic.title,activities:topic.activities} : null;
+}
+
+function roomNextStep(state,book,report,received) {
+  if (!received) return {kind:'collect',message:'ยังไม่มีผลที่ส่งกลับ ชวนผู้เรียนส่งไฟล์ผลก่อนเลือกข้อทบทวน'};
+  const missed = report.questions.filter(item => item.latestMissed > 0)
+    .sort((a,b) => b.latestMissed - a.latestMissed || a.number - b.number)[0];
+  const item = missed ?? report.questions.find(question => question.unassessed > 0 || question.skipped > 0);
+  if (!item) return {kind:'extend',message:'ผลที่ส่งกลับครอบคลุมชุดแล้ว ลองเปลี่ยนเงื่อนไขในกรณีจำลองและให้ผู้เรียนอธิบายเหตุผลอีกครั้ง'};
+  return {
+    kind:missed ? 'review' : 'collect',item,
+    plan:matchingRoomPlan(state,book.questions[item.number - 1]),
+    message:missed ? practiceByClo[item.clo] + ' จากนั้นให้ฝึกข้อนี้ใหม่'
+      : 'ชวนลองตอบข้อที่ยังข้ามหรือยังไม่มีคำตอบ แล้วเก็บเหตุผลประกอบก่อนวางแผนทบทวน'
+  };
+}
+
+return { roomReport, roomCsv, roomDistribution, matchingRoomPlan, roomNextStep };
+})();
 const module21 = (() => {
-const { PLAN_PROFILES, PLAN_SCALE, PLAN_VOCAB } = module20;
+const { COURSE, COURSE_CODE } = module3;
+const { filteredItems, itemScope } = module18;
+const { mastery } = module4;
+const { skillLabel } = module5;
+const { roomReport } = module22;
+const { masteryBySkill, repeatProgress } = module20;
+const { esc, pct } = module17;
+
+
+
+
+
+
+
+
+const printedAt = new Intl.DateTimeFormat('th-TH',{dateStyle:'long',timeStyle:'short',timeZone:'Asia/Bangkok'});
+const printButton = () => '<button class="btn secondary" data-action="print-report" type="button">พิมพ์ / บันทึก PDF</button>';
+
+function statsTable(title,rows,unit) {
+  return `<section><h2>${title}</h2><table><thead><tr><th scope="col">หัวข้อ</th><th scope="col">คะแนนความเข้าใจ</th><th scope="col">ความครอบคลุม</th></tr></thead><tbody>
+    ${rows.map(row => `<tr><th scope="row">${esc(row.label ?? (row.id?.startsWith('CLO') ? row.id + ' · ' + row.name : skillLabel(row.id)))}</th>
+      <td>${pct(row.percent ?? row.mastery ?? null)}${row.assessed ? ` · ${row.correct}/${row.assessed}` : ''}</td>
+      <td>${row.assessed}/${row.available} ${unit}${row.available ? ' · ' + pct(row.assessed / row.available * 100) : ''}</td></tr>`).join('')}
+    </tbody></table></section>`;
+}
+
+function reportPage({title,source,filter,stats,skills,repeat,rows,unit,now = new Date()}) {
+  return `<article class="print-sheet"><header><h1>${esc(title)}</h1><p>${esc(COURSE_CODE)} · ${esc(COURSE)} · ${esc(printedAt.format(now))} น. (กรุงเทพฯ)</p>
+    <p>${esc(source)}</p>${filter ? `<p>${esc(filter)}</p>` : ''}
+    <p><strong>รายงานจากข้อมูลสมมติสำหรับทดลองระบบ ยังไม่ผ่านการรับรองเพื่อใช้ตัดสินผลการเรียน</strong></p></header>
+    ${statsTable('ผลรวม',[{...stats,label:'รวม'}],unit)}
+    <p>จำนวนคำตอบที่ส่ง ${stats.attempts} ครั้ง · จำนวนครั้งรวมการตอบซ้ำ${unit === 'คู่' ? ' · หนึ่งคู่คือผู้เรียนหนึ่งคนกับข้อสอบหนึ่งข้อ' : ''}</p>
+    ${statsTable('แยกตาม CLO',stats.byClo,unit)}
+    ${statsTable('แยกตามระดับโจทย์',skills,unit)}
+    <section><h2>การเปลี่ยนแปลงจากการฝึกซ้ำ</h2>${repeat.count ?
+      `<p>ถูกครั้งแรก ${repeat.firstCorrect}/${repeat.count} · ถูกล่าสุด ${repeat.latestCorrect}/${repeat.count} ${unit}
+      · ${repeat.percentagePoints === null ? 'ต่างกัน ' + repeat.difference + ' ' + unit : (repeat.difference > 0 ? '+' : '') + repeat.percentagePoints.toFixed(1) + ' จุดเปอร์เซ็นต์'}</p>`
+      : '<p>ยังไม่มีข้อมูลเปรียบเทียบ</p>'}</section>
+    <section><h2>${rows.all ? 'ผลรายข้อในตัวกรอง' : 'ข้อชวนทบทวน'}</h2>
+    ${rows.items.length ? `<table><thead><tr><th scope="col">ข้อสอบ · ฉบับ</th><th scope="col">ถูกล่าสุด</th><th scope="col">ประเมินแล้ว</th></tr></thead><tbody>
+      ${rows.items.map(row => `<tr><th scope="row">${esc(row.id)} · ${esc(row.title)}</th><td>${row.assessed ? row.correct + '/' + row.assessed : 'ยังไม่ประเมิน'}</td>
+      <td>${row.assessed}/${row.available} ${unit}</td></tr>`).join('')}</tbody></table>` : '<p>ไม่มีข้อที่ตรงกับเงื่อนไข</p>'}
+    </section></article>`;
+}
+
+function demoPrint(state,{page,person,filters,skillScope = {},now}) {
+  const itemPage = page === 'items';
+  const people = filters ? itemScope(state,filters) : state.students.filter(student => !person || student.id === person);
+  const ids = people.map(student => student.id);
+  const rows = filteredItems(state,filters ?? {search:'',clo:'',skillLevel:'',person:person ?? '',missed:''});
+  const currentIds = new Map(rows.map(row => [row.id,row.revision.id]));
+  const data = itemPage ? {...state,questions:state.questions.filter(question => currentIds.has(question.id)),
+    attempts:state.attempts.filter(item => currentIds.get(item.questionId) === item.revisionId)} : state;
+  const single = Boolean(person || filters?.person);
+  const skillNote = [skillScope.clo,skillScope.skillLevel && skillLabel(skillScope.skillLevel)].filter(Boolean).join(' · ');
+  return reportPage({title:itemPage ? 'วิเคราะห์รายข้อ' : single ? 'รายงานผลรายบุคคล' : page === 'overview' ? 'ภาพรวมอาจารย์' : 'วิเคราะห์ราย CLO',
+    source:single ? 'เดโม · ผู้เรียนจำลอง ' + ids[0] : 'เดโม S01–S10 · รวมผู้เรียนจำลอง',
+    filter:filters ? `คำค้น ${filters.search || 'ทั้งหมด'} · ${filters.clo || 'ทุก CLO'} · ${filters.skillLevel ? skillLabel(filters.skillLevel) : 'ทุกระดับ'} · ${filters.missed ? 'ยังตอบพลาด' : 'ทุกข้อ'} · ${rows.length} ข้อ`
+      : 'ข้อสอบฉบับอนุมัติปัจจุบัน · คะแนนจากคำตอบล่าสุด · เทียบการฝึกซ้ำเฉพาะการทดลอง' + (skillNote ? ' · ตัวกรองระดับและการฝึกซ้ำ ' + skillNote : ''),
+    stats:mastery(data,ids),skills:masteryBySkill(data,ids,skillScope),repeat:repeatProgress(data,ids,skillScope),unit:single ? 'ข้อ' : 'คู่',now,
+    rows:{all:itemPage,items:(itemPage ? rows : rows.filter(row => row.missed || !row.assessed).slice(0,6)).map(row =>
+      ({...row,id:row.revision.id,title:row.revision.title}))}});
+}
+
+function roomPrint(room,scope,now) {
+  const players = scope === 'group' ? room.submissions : room.submissions.filter(item => item.playerId === scope);
+  const stats = roomReport(room.book,players);
+  return reportPage({title:'รายงานห้องทดลอง',source:`${room.book.name} · ${room.book.roomId} · เฉพาะผลที่ส่งกลับ`,
+    filter:`ชุดฝึก ${room.book.questions.length} ข้อ · ${scope === 'group' ? 'รวมผู้ส่งผล ' + players.length + ' คน' : 'รหัสผู้เล่น ' + scope}`,
+    stats,skills:stats.bySkill,repeat:stats.repeat,unit:scope === 'group' ? 'คู่' : 'ข้อ',now,
+    rows:{items:stats.priority.map(item => ({...item,id:item.revisionId}))}});
+}
+
+return { printButton, demoPrint, roomPrint };
+})();
+const module23 = (() => {
+const { DEMO_STUDENT } = module3;
+const { activeRevision, currentSession, latestAttempts, practiceItems } = module4;
+const { button, cloChip, esc, icon } = module17;
+
+
+
+
+const savedQuestions = state => state.savedQuestions ?? [];
+const savedKey = ref => ref.questionId + ':' + ref.revisionId;
+const savedStatus = (state,ref) => savedQuestions(state).some(item => savedKey(item) === savedKey(ref));
+
+function toggleSavedQuestion(state,ref) {
+  const question = state.questions.find(item => item.id === ref.questionId);
+  if (!question?.revisions.some(item => item.id === ref.revisionId && ['approved','superseded'].includes(item.status)))
+    throw Error('ไม่พบข้อสอบฉบับนี้');
+  const list = state.savedQuestions ??= [];
+  const index = list.findIndex(item => savedKey(item) === savedKey(ref));
+  if (index >= 0) {
+    list.splice(index,1);
+    return false;
+  }
+  if (list.length >= 300) throw Error('บันทึกได้สูงสุด 300 ข้อ ลองนำข้อที่ไม่ใช้แล้วออกก่อน');
+  list.push(ref);
+  return true;
+}
+
+const savedLabel = saved => saved ? 'เลิกบันทึก' : 'บันทึกไว้ทบทวน';
+
+function bookmarkButton(state,ref) {
+  const marked = savedStatus(state,ref);
+  return `<button type="button" class="btn quiet bookmark-btn" data-action="bookmark" data-id="${esc(savedKey(ref))}" aria-pressed="${marked}">${icon('bookmark',18)}<span>${savedLabel(marked)}</span></button>`;
+}
+
+function currentMisses(state) {
+  const approved = new Set(state.questions.filter(question => activeRevision(question)?.status === 'approved').map(question => question.id));
+  return [...latestAttempts(state,[DEMO_STUDENT]).values()].filter(item => !item.correct && approved.has(item.questionId))
+    .sort((a,b) => b.order - a.order);
+}
+
+function nextPractice(state) {
+  if (currentSession(state,DEMO_STUDENT)) return {kind:'resume'};
+  const [miss] = currentMisses(state);
+  if (miss) return {kind:'miss',ref:miss};
+  const items = practiceItems(state,DEMO_STUDENT);
+  const unassessed = items.some(item => item.prior === 'new');
+  if (unassessed) return {kind:'coverage'};
+  return {kind:items.length ? 'review' : 'empty'};
+}
+
+function savedList(state) {
+  const latest = latestAttempts(state,[DEMO_STUDENT]);
+  const list = savedQuestions(state);
+  return `<h2 id="saved-heading" tabindex="-1">ข้อที่บันทึกไว้ <span class="muted">· ${list.length} ข้อ</span></h2>` +
+    (!list.length ? '<p>กดบันทึกไว้ทบทวนขณะฝึกหรืออ่านคำอธิบาย แล้วกลับมาดูที่นี่ได้</p>' :
+      `<ul class="saved-list">${[...list].reverse().map(ref => {
+        const question = state.questions.find(item => item.id === ref.questionId);
+        const revision = question.revisions.find(item => item.id === ref.revisionId);
+        const current = question.activeRevisionId === ref.revisionId;
+        const last = latest.get(DEMO_STUDENT + '/' + ref.questionId);
+        const detail = !current ? 'มีฉบับใหม่ · เก็บฉบับนี้ไว้เป็นประวัติ'
+          : last?.correct === false ? 'คำตอบล่าสุดยังไม่ถูก' : last ? 'ตอบถูกล่าสุด' : 'ยังไม่ประเมิน';
+        return `<li><div>${cloChip(revision.clo)} <small>${esc(ref.revisionId)}</small><h3>${esc(revision.title)}</h3><p>${detail}</p></div>
+          <div class="actions">${current ? button('ฝึกข้อนี้','retry-exact','btn secondary','arrow',savedKey(ref)) : ''}${bookmarkButton(state,ref)}</div></li>`;
+      }).join('')}</ul>`);
+}
+
+function missedReview(state) {
+  const rows = currentMisses(state);
+  if (!rows.length) return '';
+  return `<details class="start-guide card"><summary>ข้อที่ยังพลาดล่าสุด · ${rows.length} ข้อ</summary>
+    <ul class="saved-list">${rows.map(ref => {
+      const revision = state.questions.find(question => question.id === ref.questionId).revisions.find(item => item.id === ref.revisionId);
+      return `<li><div>${cloChip(revision.clo)} <small>${esc(ref.revisionId)} · ${ref.dataOrigin === 'SEED' ? 'ตัวอย่าง' : 'ชุดที่คุณลองทำ'}</small><h3>${esc(revision.title)}</h3></div>
+      ${button('ฝึกข้อนี้','retry-exact','btn secondary','arrow',savedKey(ref))}</li>`;
+    }).join('')}</ul></details>`;
+}
+
+function gettingStarted(role) {
+  const description = role === 'student'
+    ? 'เริ่มด้วยข้อฝึกของอเล็กซ์ (S01) จากหน้าแรก ถ้าได้รับชุดจากอาจารย์ ให้กดเข้าห้องทดลองเพื่อเปิดลิงก์หรือไฟล์ ผลสองส่วนแยกกัน'
+    : 'นำเข้าแผนการสอนแล้วตรวจร่างข้อสอบ เมื่ออนุมัติจึงเลือกข้อไปแจกจากห้องทดลอง และกลับมานำเข้าไฟล์ผลของผู้ที่ส่งกลับ';
+  return `<details class="start-guide"><summary>เริ่มตรงไหนดี</summary><p>${description}</p></details>`;
+}
+
+return { savedQuestions, savedKey, savedStatus, toggleSavedQuestion, savedLabel, bookmarkButton, nextPractice, savedList, missedReview, gettingStarted };
+})();
+const module24 = (() => {
+const { CLOS } = module3;
+const { findRevision, mastery } = module4;
+const { skillOf } = module5;
+
+
+
+
+const VERSION = 'latest-active-revision-v1';
+const columns = [
+  'row_type', 'snapshot_id', 'calculation_version', 'student_id', 'clo', 'question_id', 'revision_id',
+  'correct_option', 'status', 'active_revision', 'attempt_id', 'submission_seq', 'answer_option',
+  'attempt_correct', 'data_origin', 'total_attempts', 'unique_questions_answered', 'assessed_count',
+  'correct_count', 'eligible_count', 'mastery_pct', 'coverage_pct', 'gap_pct', 'assessment_status', 'question_skill_level'
+];
+const percent = value => value === null ? '' : value.toFixed(1);
+const option = index => String.fromCharCode(65 + index);
+const csvCell = value => '"' + String(value ?? '').replace(/"/g, '""') + '"';
+
+function exportCsv(state, snapshot = globalThis.crypto?.randomUUID?.() ?? 'demo-' + Date.now() + '-' + Math.random().toString(36).slice(2)) {
+  const lines = [columns.map(csvCell).join(',')];
+  const add = (row_type, values) => {
+    const row = { row_type, snapshot_id: snapshot, calculation_version: VERSION, ...values };
+    lines.push(columns.map(key => csvCell(row[key])).join(','));
+  };
+  const active = new Set(state.questions.map(question => question.activeRevisionId));
+  const attempts = state.attempts.map(item => {
+    const revision = findRevision(state,item);
+    return {...item,clo:revision?.clo,skillLevel:skillOf(revision).toUpperCase()};
+  });
+  for (const student of state.students) add('LEARNER', { student_id: student.id, data_origin:'SEED' });
+  for (const question of state.questions) {
+    for (const revision of question.revisions) add('QUESTION_REVISION', {
+      clo: revision.clo, question_id: question.id, revision_id: revision.id,
+      correct_option: option(revision.answer), status: revision.status.toUpperCase(),
+      active_revision: active.has(revision.id), data_origin: revision.dataOrigin ?? 'DEMO_INTERACTION',
+      question_skill_level:skillOf(revision).toUpperCase()
+    });
+  }
+  for (const attempt of attempts) add('ATTEMPT', {
+    student_id: attempt.studentId, clo: attempt.clo, question_id: attempt.questionId, revision_id: attempt.revisionId,
+    active_revision: active.has(attempt.revisionId), attempt_id: attempt.id, submission_seq: attempt.order,
+    answer_option: option(attempt.answer), attempt_correct: attempt.correct, data_origin: attempt.dataOrigin ?? 'DEMO_INTERACTION',
+    question_skill_level:attempt.skillLevel
+  });
+  function addSummary(type, ids, student_id) {
+    const report = mastery(state, ids);
+    const relevant = attempts.filter(item => ids.includes(item.studentId));
+    for (const [clo, result] of [['OVERALL', report], ...CLOS.map((item, index) => [item.id, report.byClo[index]])]) {
+      const history = clo === 'OVERALL' ? relevant : relevant.filter(item => item.clo === clo);
+      add(type, {
+        student_id, clo, total_attempts: history.length,
+        unique_questions_answered: new Set(history.map(item => item.studentId + '/' + item.questionId)).size,
+        correct_count: result.correct, assessed_count: result.assessed, eligible_count: result.available,
+        mastery_pct: percent(result.percent), coverage_pct: percent(result.assessed && result.available ? result.assessed / result.available * 100 : null),
+        gap_pct: percent(result.assessed ? (result.assessed - result.correct) / result.assessed * 100 : null),
+        assessment_status: result.assessed ? 'ASSESSED' : 'NOT_ASSESSED'
+      });
+    }
+  }
+  for (const student of state.students) addSummary('STUDENT_SUMMARY',[student.id],student.id);
+  addSummary('COHORT_SUMMARY',state.students.map(item => item.id));
+  return '\ufeff' + lines.join('\r\n') + '\r\n';
+}
+
+return { exportCsv };
+})();
+const module26 = (() => {
+const { bookmarkButton } = module23;
+const { skillTag } = module19;
+const { DEMO_STUDENT, SIMULATION_NOTICE } = module3;
+const { activeRevision, currentSession, findRevision, mastery, practiceItems, recommend, sessionStats } = module4;
+const { badge, button, cardHead, cloChip, empty, esc, findClo, heading, icon, letter, pct, routeLink, subjectArt } = module17;
+
+
+
+
+
+
+function practiceLabel(mode = 'daily', clo) {
+  const name = findClo(clo)?.name;
+  if (mode === 'retry') return 'ฝึกซ้ำหนึ่งข้อ';
+  if (mode === 'level') return name ? 'ฝึกตามระดับ · ' + name : 'ฝึกตามระดับโจทย์';
+  if (mode === 'review') return name ? 'ทบทวน · ' + name : 'ทบทวนคำตอบ';
+  return mode === 'clo' ? 'ฝึก · ' + name : 'ฝึกทำโจทย์';
+}
+
+function priorBadge(prior) {
+  const labels = { new:['ข้อใหม่','teal'], incorrect:['ครั้งก่อนตอบไม่ถูก','amber'], correct:['เคยตอบถูก','blue'] };
+  const entry = labels[prior];
+  return entry ? badge(...entry) : '';
+}
+
+const notice = () => `<p class="simulation-caption">${esc(SIMULATION_NOTICE)}</p>`;
+const olderRevision = revision => revision.status === 'superseded'
+  ? '<p class="simulation-caption"><strong>ข้อสอบฉบับก่อนหน้า</strong> เก็บโจทย์และคำอธิบายไว้ในประวัติ และไม่นำมาคิดคะแนนปัจจุบัน</p>' : '';
+
+function progressText(session,total) {
+  const sent = session ? Object.keys(session.responses).length : 0;
+  const skipped = session?.skipped?.length ?? 0;
+  return 'ส่งคำตอบแล้ว ' + sent + '/' + total + ' ข้อ' + (skipped ? ' · ข้าม ' + skipped + ' ข้อ' : '');
+}
+
+function progressTrail(session,total) {
+  return `<ol class="step-trail" aria-hidden="true">${Array.from({length:total},(_,index) => {
+    const answered = session && Object.hasOwn(session.responses,index);
+    const skipped = session?.skipped?.includes(index);
+    const step = answered ? ' done' : skipped ? ' skipped' : '';
+    return `<li class="step${step}">${answered ? icon('check',16) : skipped ? '–' : index + 1}</li>`;
+  }).join('')}</ol>`;
+}
+
+function options(revision,submission,selection) {
+  return '<fieldset class="option-list"><legend class="sr-only">เลือกคำตอบหนึ่งข้อ</legend>' + revision.choices.map((choice,index) => {
+    const correct = submission && index === revision.answer;
+    const incorrect = submission && submission.answer === index && !submission.correct;
+    const result = correct ? 'คำตอบที่ถูก' : incorrect ? 'คำตอบที่เลือก' : '';
+    return `<label class="choice${correct ? ' correct' : incorrect ? ' incorrect' : ''}"><input type="radio" name="choice" value="${index}"${submission ? ' disabled' : ''}${(submission?.answer ?? selection) === index ? ' checked' : ''}><span class="letter">${letter(index)}</span><span>${esc(choice)}</span>${result ? `<span class="option-result">${icon(correct ? 'check' : 'close',18)}<span>${result}</span></span>` : ''}</label>`;
+  }).join('') + '</fieldset>';
+}
+
+function setScore(state,session) {
+  const result = sessionStats(state,session);
+  const label = result.assessed ? 'ตอบถูก ' + result.correct + ' จาก ' + result.assessed + ' ข้อที่ส่ง' : 'ยังไม่มีคำตอบสำหรับประเมินผล';
+  return `<strong>${label}</strong> <span class="muted">· ${pct(result.percent,'N/A')}${result.skipped ? ' · ข้าม ' + result.skipped + ' ข้อ' : ''}</span>`;
+}
+
+function retryButton(state,ref) {
+  const question = state.questions.find(item => item.id === ref.questionId);
+  return question?.activeRevisionId === ref.revisionId && activeRevision(question)?.status === 'approved'
+    ? button('ฝึกข้อนี้อีกครั้ง','retry-question','btn secondary','',ref.questionId) : '';
+}
+
+function historyAnswers(state,session,firstMiss = -1,showRetry = true) {
+  const attempts = new Map(state.attempts.filter(item => item.sessionId === session.id).map(item => [item.id,item]));
+  return session.items.map((ref,index) => {
+    const revision = findRevision(state,ref);
+    const attempt = attempts.get(session.responses[index]);
+    if (!attempt && !session.skipped?.includes(index)) return '';
+    const result = attempt ? badge(attempt.correct ? 'ตอบถูก' : 'ยังไม่ถูก',attempt.correct ? 'teal' : 'amber') : badge('ข้ามข้อนี้');
+    return `<div class="history-answer"><div class="question-meta">${cloChip(revision.clo)}${skillTag(revision)}<span>ข้อ ${index + 1}</span>${result}</div>
+      <p class="question-stem"${firstMiss === index ? ' tabindex="-1" data-first-missed' : ''}>${esc(revision.stem)}</p>
+      ${attempt ? `<p><strong>คำตอบที่เลือก</strong> ${letter(attempt.answer)}. ${esc(revision.choices[attempt.answer])}</p>` : ''}
+      <p><strong>คำตอบที่ถูก</strong> ${letter(revision.answer)}. ${esc(revision.choices[revision.answer])}</p><p>${esc(revision.rationale)}</p>${olderRevision(revision)}
+      <div class="actions">${attempt && showRetry ? retryButton(state,ref) : ''}${bookmarkButton(state,ref)}</div></div>`;
+  }).join('');
+}
+
+function resultView(state,closed) {
+  const stats = mastery(state,[DEMO_STUDENT]);
+  const score = sessionStats(state,closed);
+  const next = recommend(state,DEMO_STUDENT);
+  const total = closed.items.length;
+  const completedAll = !closed.endedEarly && total > 0 && score.assessed === total;
+  const isRetry = closed.mode === 'retry';
+  const celebrated = completedAll && !isRetry;
+  const title = completedAll ? (isRetry ? 'จบการฝึกซ้ำหนึ่งข้อแล้ว' : 'ส่งคำตอบครบทุกข้อแล้ว') : closed.endedEarly ? 'หยุดฝึกกลางชุด' : 'จบชุดฝึกแล้ว';
+  const incorrect = new Set(state.attempts.filter(item => item.sessionId === closed.id && !item.correct).map(item => item.id));
+  const firstMiss = closed.items.findIndex((_,index) => incorrect.has(closed.responses[index]));
+  return `<section class="result-card${celebrated ? ' celebrated' : ''}"><div class="result-content">
+    <h2>${title}</h2>
+    ${completedAll ? (score.correct ? '<p>ขอบคุณที่ตั้งใจฝึกทีละข้อ</p>' : '<p>ลองอ่านคำอธิบายก่อนฝึกครั้งต่อไป</p>')
+      : `<p>ส่งคำตอบ ${score.assessed}/${total} ข้อ${score.skipped ? ' · ข้าม ' + score.skipped + ' ข้อ' : ''}</p>`}
+    <dl class="result-facts"><div><dt>ผลการฝึกชุดนี้</dt><dd>${score.assessed ? `<strong>${pct(score.percent)}</strong><span>ถูก ${score.correct}/${score.assessed} ข้อ</span>`
+    : '<span>ยังไม่มีคำตอบสำหรับประเมินผล</span><strong>N/A</strong>'}</dd></div>
+    <div><dt>คะแนนความเข้าใจ (Mastery)</dt><dd><strong>${pct(stats.percent)}</strong>${stats.assessed ? `<span>ถูกล่าสุด ${stats.correct}/${stats.assessed} ข้อ</span>` : ''}
+    <small>นับคำตอบล่าสุดของแต่ละข้อที่ประเมินแล้วในฉบับปัจจุบัน</small></dd></div></dl>
+    <p class="result-recommend">${next.forCoverage ? 'ลองข้อที่ยังไม่ได้ประเมินในหัวข้อ' : 'หัวข้อที่แนะนำให้ฝึกคือ'} <strong>${esc(next.name)}</strong></p>
+    <div class="actions">${firstMiss === -1 ? '' : button('ทบทวนข้อที่พลาด','review-mistake','btn secondary','down')}${isRetry && score.assessed ? retryButton(state,closed.items[0]) : ''}${routeLink('student','mastery','ดูผลการเรียน','btn primary','arrow')}${routeLink('student','practice','กลับไปฝึกโจทย์')}</div></div>
+    ${celebrated ? subjectArt('celebration','celebration-art') : ''}</section>
+    <section class="summary-review">${cardHead('ทบทวนคำตอบชุดนี้')}${notice()}
+    ${historyAnswers(state,closed,firstMiss,!isRetry) || '<p class="muted">ชุดนี้ยังไม่มีข้อที่ส่งคำตอบหรือข้ามไว้</p>'}</section>`;
+}
+
+function studentPractice(state,resultId,finalFeedback) {
+  const closed = state.sessions.find(item => item.id === resultId && item.studentId === DEMO_STUDENT && item.completedAt);
+  const session = closed ?? currentSession(state,DEMO_STUDENT);
+  const title = heading(practiceLabel(session?.mode,session?.clo));
+  if (closed && !finalFeedback) return title + resultView(state,closed);
+  if (!session) {
+    const items = practiceItems(state,DEMO_STUDENT);
+    const first = items[0];
+    if (!first) return title + empty('ยังไม่มีโจทย์ให้ฝึก','โจทย์จะพร้อมฝึกเมื่ออาจารย์อนุมัติแล้ว');
+    const revision = findRevision(state,first);
+    return title + `<section class="live-practice"><div class="practice-intro"><div>
+      ${cardHead('ลองอ่านข้อแรก',items.length + ' ข้อ · ทุก CLO')}${notice()}
+      <div class="question-meta">${cloChip(revision.clo)}${skillTag(revision)}${priorBadge(first.prior)}</div></div>${subjectArt(findClo(revision.clo).art)}</div>
+      <p class="question-stem">${esc(revision.stem)}</p>${bookmarkButton(state,first)}<form data-form="preview" data-revision="${esc(first.revisionId)}">
+      ${options(revision)}<div class="form-error" data-error role="alert"></div>
+      <button class="btn primary" type="submit">เริ่มฝึกวันนี้ ${icon('arrow',17)}</button></form></section>`;
+  }
+  const ref = session.items[session.index];
+  const revision = findRevision(state,ref);
+  const attempt = state.attempts.find(item => item.id === session.responses[session.index]);
+  if (closed && !attempt) return studentPractice(state,resultId,false);
+  const atEnd = session.index === session.items.length - 1;
+  const retry = !closed && session.mode && session.mode !== 'daily'
+    ? button('เริ่มชุดฝึกวันนี้','start','btn secondary') : '';
+  return title + `<section class="live-practice">
+    <div class="practice-intro"><div><div class="question-meta">${cloChip(revision.clo)}${skillTag(revision)}${priorBadge(ref.prior)}</div>
+    <h2 tabindex="-1" data-step>ข้อ ${session.index + 1} จาก ${session.items.length}</h2>
+    <p class="muted">${progressText(session,session.items.length)}</p>${progressTrail(session,session.items.length)}</div>
+    ${subjectArt(findClo(revision.clo).art)}</div>
+    ${notice()}${olderRevision(revision)}<p id="live-stem" class="question-stem">${esc(revision.stem)}</p>
+    ${bookmarkButton(state,ref)}
+    <form data-form="answer" data-id="${esc(session.id)}" data-index="${session.index}" aria-labelledby="live-stem">${options(revision,attempt,session.selection)}
+    ${attempt ? `<div class="answer-review" data-answer-review><div class="feedback ${attempt.correct ? 'teal' : 'amber'}" tabindex="-1" data-feedback><strong>
+      ${icon(attempt.correct ? 'check' : 'info',20)}<span>${attempt.correct ? 'ตอบถูกต้อง' : 'ยังไม่ถูก · <span class="answer-key">เฉลยข้อ ' + letter(revision.answer) + '</span>'}</span>
+      </strong><p>${esc(revision.rationale)}</p></div><div class="actions practice-actions">
+      ${closed ? routeLink('student','practice/' + closed.id,'ดูสรุปผล','btn primary','arrow') : button('ข้อถัดไป','advance','btn primary','arrow',session.id + ':' + session.index)}
+      ${routeLink('student','journey','ดูเส้นทางการเรียนรู้','btn quiet')}${retry}</div></div>` :
+      `<div class="form-error" data-error role="alert"></div><div class="actions practice-actions"><button class="btn primary" type="submit">ส่งคำตอบ</button>
+      ${button(atEnd ? 'ข้ามข้อนี้และดูสรุปผล' : 'ข้ามข้อนี้','skip','btn secondary','',session.id + ':' + session.index)}
+      ${routeLink('student','journey','พักไว้แล้วดูเส้นทาง','btn quiet')}${retry}</div>`}</form></section>`;
+}
+
+return { practiceLabel, progressText, progressTrail, setScore, historyAnswers, studentPractice };
+})();
+const module25 = (() => {
+const { gettingStarted, missedReview, nextPractice, savedKey, savedList, savedQuestions } = module23;
+const { skillPanel, skillShortcut } = module19;
+const { CLOS, COURSE, COURSE_CODE, DEMO_STUDENT, THRESHOLDS, studentName } = module3;
+const { currentSession, findRevision, mastery, practiceItems, recommend } = module4;
+const { historyAnswers, practiceLabel, progressText, progressTrail, setScore } = module26;
+const { badge, button, cardHead, cloChip, demoStudent, empty, esc, formatDate, heading, icon, masteryBadge, pct, routeLink, subjectArt } = module17;
+
+
+
+
+
+
+
+const campusDay = new Intl.DateTimeFormat('en-CA', {
+  year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Bangkok'
+});
+
+function dailyProgress(state,active,nextLength,now = new Date()) {
+  const latest = (active?.mode === 'retry' ? null : active) ?? state.sessions.filter(session =>
+    session.studentId === DEMO_STUDENT && session.mode !== 'retry' && Number.isFinite(Date.parse(session.completedAt))
+    && campusDay.format(new Date(session.completedAt)) === campusDay.format(now)
+  ).reverse().sort((a,b) => Date.parse(b.completedAt) - Date.parse(a.completedAt))[0];
+  return {
+    session: latest,
+    total: latest?.items.length ?? nextLength,
+    answered: latest ? Object.keys(latest.responses).length : 0
+  };
+}
+
+function overallCard(stats) {
+  const value = stats.percent ?? 0;
+  const display = pct(stats.percent,'—');
+  return `<section class="overall-card">${cardHead('คะแนนความเข้าใจ (Mastery)','จากข้อสอบฉบับปัจจุบัน')}
+    <div class="overall-body"><div class="donut"><svg aria-hidden="true" viewBox="0 0 120 120"><circle cx="60" cy="60" r="51" fill="none" stroke="var(--track)" stroke-width="8"/>
+    ${value > 0 ? `<circle cx="60" cy="60" r="51" fill="none" stroke="var(--teal)" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="${value} 100" transform="rotate(-90 60 60)"/>` : ''}
+    </svg><div><strong class="metric${display.length >= 6 ? ' metric-wide' : ''}">${display}</strong><span>${stats.percent === null ? 'ยังไม่ประเมิน' : 'คะแนนรวม'}</span></div></div>
+    <div class="overall-detail">${masteryBadge(stats.percent)}<p>ตอบถูก <strong>${stats.correct} / ${stats.assessed}</strong> ข้อ</p>
+    <small>ความครอบคลุมการประเมิน ${stats.assessed} / ${stats.available} ข้อ</small><small>ส่งคำตอบทั้งหมด ${stats.attempts} ครั้ง</small></div></div></section>`;
+}
+
+function outcomeTrack(clo) {
+  return `<div class="outcome-track" aria-hidden="true"><span class="${clo.color}" style="width:${clo.percent ?? 0}%"></span></div>`;
+}
+
+function outcomeBars(stats) {
+  return `<div class="outcome-bars">${stats.byClo.map(clo =>
+    `<div class="outcome"><div class="outcome-head"><strong>${esc(clo.id)} · ${esc(clo.name)}</strong><strong>${pct(clo.percent)}</strong></div>
+    ${outcomeTrack(clo)}<small>ตอบถูก ${clo.correct} / ${clo.assessed} · ประเมินแล้ว ${clo.assessed} / ${clo.available} ข้อ</small></div>`
+  ).join('')}</div>`;
+}
+
+function topicCards(stats,focus) {
+  return `<div class="topic-grid">${stats.byClo.map(clo => `<article class="topic-card surface-${clo.color}">
+    <div class="topic-copy"><div class="topic-meta">${cloChip(clo.id)}${clo.id === focus.id ? badge('แนะนำให้ฝึก','recommend') : ''}</div>
+    <h3>${esc(clo.name)}</h3><p>${esc(clo.focus)}</p></div>${subjectArt(clo.art,'topic-art')}
+    ${button('ฝึกหัวข้อนี้','start-clo','btn secondary topic-action','arrow',clo.id)}</article>`).join('')}</div>`;
+}
+
+function studentDashboard(state) {
+  const student = demoStudent(state);
+  const active = currentSession(state,DEMO_STUDENT);
+  const stats = mastery(state,[DEMO_STUDENT]);
+  const items = practiceItems(state,DEMO_STUDENT);
+  const next = recommend(state,DEMO_STUDENT);
+  const tally = dailyProgress(state,active,items.length);
+  const size = active?.items.length ?? items.length;
+  const suggestion = nextPractice(state);
+  const ref = suggestion.ref;
+  const practiceReason = ref
+    ? `ชวนทบทวน ${ref.questionId} · ${findRevision(state,ref).title} ${ref.dataOrigin === 'SEED'
+        ? 'จากประวัติตัวอย่าง ข้อนี้คุณยังไม่ได้ลองตอบเอง'
+        : 'คำตอบล่าสุดของคุณยังไม่ถูก ลองอ่านเงื่อนไขอีกครั้ง'}`
+    : {resume:'กลับไปทำชุดที่เปิดไว้ก่อน แล้วค่อยเลือกข้อใหม่',coverage:'ลองชุดวันนี้เพื่อเก็บข้อที่ยังไม่มีคำตอบในฉบับปัจจุบัน',
+      review:'ลองทบทวนคำตอบเดิมเพื่อทวนเหตุผล',empty:'เมื่อมีข้อสอบที่อนุมัติแล้ว จะเริ่มฝึกได้จากหน้าแรก'}[suggestion.kind];
+  const finishedToday = !active && tally.session?.completedAt && !tally.session.endedEarly;
+  const action = active ? routeLink('student','practice','ฝึกต่อ','btn primary hero-action','arrow')
+    : items.length ? button(finishedToday ? 'ฝึกอีกชุด' : 'เริ่มฝึกวันนี้','start','btn primary hero-action','arrow') : '';
+  const progress = tally.total ? progressText(tally.session,tally.total) : 'เมื่อมีโจทย์ใหม่ จะเริ่มฝึกได้ที่นี่';
+  const newSet = finishedToday ? 'พร้อมฝึกต่ออีก ' : 'ฝึกเภสัชบำบัด ';
+  const resume = active && (Object.hasOwn(active.responses,active.index) ? 'กลับไปดูคำอธิบายข้อที่ ' : 'ทำต่อจากข้อที่ ') + (active.index + 1);
+  return `<section class="campus-hero"><div class="hero-inner container">
+    <div class="hero-copy"><p class="course-line">${esc(COURSE_CODE)} <span>·</span> ${esc(COURSE)}</p>
+    <p class="greeting">สวัสดี ${esc(studentName(student))}</p><h1>เข้าใจมากขึ้น<br><span>ทีละข้อ</span></h1>
+    <p class="hero-descrip">${active ? resume : size ? newSet + size + ' ข้อ พร้อมคำอธิบายทุกข้อ' : 'โจทย์จะพร้อมฝึกเมื่ออาจารย์อนุมัติแล้ว'}</p>
+    <div class="actions hero-actions">${action}${routeLink('student','rooms','เข้าห้องทดลอง','btn secondary','book')}</div></div><div class="hero-visual"><span class="sky-spark" aria-hidden="true">✦</span>
+    <img width="1706" height="922" src="./campus.webp" alt="นักศึกษาเภสัชศาสตร์กับนากใส่แว่นอ่านหนังสือในสวนมหาวิทยาลัย">
+    </div></div></section>
+    <section class="today-strip container" aria-labelledby="today-heading"><div><h2 id="today-heading">ก้าวเล็ก ๆ วันนี้</h2>
+    <p>${progress}</p></div>${progressTrail(tally.session,tally.total)}</section>
+    <section class="next-strip container" aria-labelledby="next-practice"><div>
+    <h2 id="next-practice">ฝึกอะไรต่อดี</h2><p>${esc(practiceReason)}</p></div>
+    ${ref ? button('ลองทบทวนอีกครั้ง','retry-exact','btn secondary','arrow',savedKey(ref))
+      : suggestion.kind === 'review' ? button('เริ่มทบทวน','next-review','btn secondary','arrow') : ''}
+    ${button('ข้อที่บันทึกไว้ · ' + savedQuestions(state).length + ' ข้อ','open-saved','btn quiet','bookmark')}</section>
+    <div class="container">${gettingStarted('student')}</div>
+    <section class="topic-section container" aria-labelledby="topics-heading"><div class="section-lead"><h2 id="topics-heading">เลือกหัวข้อที่อยากฝึก</h2>
+    </div>${topicCards(stats,ref ? {id:findRevision(state,ref).clo} : {})}</section>
+    <section class="dashboard-insights container" aria-label="ผลการเรียนโดยรวม">${overallCard(stats)}
+    <div>${cardHead('ความเข้าใจราย CLO','',routeLink('student','mastery','ดูผลการเรียน','btn quiet','chevron'))}${outcomeBars(stats)}</div></section>`;
+}
+
+function studentJourney(state) {
+  const sessions = state.sessions.filter(item => item.studentId === DEMO_STUDENT).reverse();
+  const sampleSets = new Set(state.attempts.filter(item => item.dataOrigin === 'SEED').map(item => item.sessionId));
+  return heading('เส้นทางการเรียนรู้','กลับไปทบทวนคำตอบ แล้วค่อย ๆ ต่อจากสิ่งที่เข้าใจแล้ว') +
+    `<section id="saved-questions" class="card saved-panel" aria-labelledby="saved-heading">${savedList(state)}</section>${missedReview(state)}
+    <section class="journey-review"><div>${cardHead('ทบทวนจากข้อที่เคยตอบ','เลือกได้จากข้อสอบฉบับปัจจุบันที่เคยลองทำ')}</div>
+      <form class="actions" data-form="review-practice"><label><span class="sr-only">เลือกหัวข้อที่จะทบทวน</span><select name="clo"><option value="">ทุกหัวข้อ</option>
+      ${CLOS.map(clo => `<option value="${esc(clo.id)}">${esc(clo.id + ' · ' + clo.name)}</option>`).join('')}</select></label>
+      <button class="btn primary" type="submit">เริ่มทบทวน</button><div class="form-error" data-error role="alert"></div></form></section>
+    <section class="journey-history">${cardHead('บันทึกการฝึก',sessions.length + ' ชุด')}
+      ${sessions.length ? `<div class="history-list">${sessions.map(session => {
+        const label = session.endedEarly ? 'จบก่อนครบ' : session.completedAt ? 'จบชุดแล้ว' : 'ฝึกอยู่';
+        return `<details class="history-item" id="history-${esc(session.id)}"><summary><span class="tile ${session.completedAt ? 'teal' : 'blue'}">
+          ${icon(session.completedAt ? 'check' : 'clock',19)}</span><span class="history-title"><strong>${esc(practiceLabel(session.mode,session.clo))}</strong>
+          <small>${sampleSets.has(session.id) ? 'ตัวอย่าง' : 'ชุดที่คุณลองทำ'} · <time datetime="${esc(session.startedAt)}">${formatDate(session.startedAt)}</time> · ส่ง ${Object.keys(session.responses).length} / ${session.items.length} ข้อ</small></span>
+          ${badge(label,session.endedEarly ? 'amber' : session.completedAt ? 'teal' : 'blue')}<span class="history-chevron">${icon('down',17)}</span></summary>
+          <div class="history-details">${session.completedAt ? `<p class="history-score">${setScore(state,session)}</p>${routeLink('student','practice/' + session.id,'ดูสรุปผล')}`
+            : routeLink('student','practice','ฝึกต่อ','btn primary','arrow')}
+          ${historyAnswers(state,session) || '<p class="muted">ชุดนี้ยังไม่มีข้อที่ส่งคำตอบหรือข้ามไว้</p>'}</div></details>`;
+      }).join('')}</div>` : empty('ยังไม่มีบันทึกการฝึก','เมื่อเริ่มทำโจทย์ ชุดฝึกจะปรากฏที่นี่',routeLink('student','practice','ไปฝึกทำโจทย์','btn primary'))}</section>`;
+}
+
+function studentMastery(state,skillFilters) {
+  const stats = mastery(state,[DEMO_STUDENT]);
+  const next = recommend(state,DEMO_STUDENT);
+  return heading('ผลการเรียน','ดูภาพรวมของสิ่งที่เข้าใจและเลือกหัวข้อที่จะฝึกต่อ',skillShortcut()) +
+    `<div class="mastery-grid">${overallCard(stats)}<section class="mastery-method">${cardHead('คะแนนนี้มาจากอะไร')}
+    <p>นับคำตอบล่าสุดของแต่ละข้อในฉบับปัจจุบัน ความครอบคลุมบอกว่าประเมินไปกี่ข้อ ส่วนจำนวนครั้งรวมการตอบซ้ำและข้อสอบฉบับก่อนหน้า</p>
+    <div class="legend">${badge('ต่ำกว่า ' + THRESHOLDS.developing + '% · ลองฝึกเพิ่ม','amber')}${badge(THRESHOLDS.developing + ' ถึงต่ำกว่า ' + THRESHOLDS.proficient + '% · กำลังพัฒนา','blue')}${badge(THRESHOLDS.proficient + '% ขึ้นไป · เข้าใจดี','teal')}</div>
+    <p class="simulation-caption">เกณฑ์สำหรับข้อมูลจำลอง</p></section></div>
+    <section class="mastery-subjects">${cardHead('ความเข้าใจราย CLO')}<div class="mastery-outcomes">${stats.byClo.map(clo => 
+      `<article class="mastery-outcome surface-${clo.color}"><div class="outcome-cover">${subjectArt(clo.art)}<div><div class="topic-meta">
+      ${cloChip(clo.id)}${clo.id === next.id ? badge(next.forCoverage ? 'ลองข้อที่ยังไม่เคยทำ' : 'แนะนำให้ฝึก','recommend') : ''}</div><h3>${esc(clo.name)}</h3></div></div>
+      <div class="mastery-score"><strong class="metric">${pct(clo.percent,'—')}</strong>${masteryBadge(clo.percent)}</div>${outcomeTrack(clo)}
+      <p>ตอบถูก ${clo.correct} / ${clo.assessed} · ประเมินแล้ว ${clo.assessed} / ${clo.available} ข้อ</p>
+      ${button('ฝึกหัวข้อนี้','start-clo','btn secondary','arrow',clo.id)}</article>`).join('')}</div></section>` +
+    skillPanel(state,[DEMO_STUDENT],'student',skillFilters);
+}
+
+return { dailyProgress, studentDashboard, studentJourney, studentMastery };
+})();
+const module27 = (() => {
+const { printButton } = module21;
+const { matchesQuestionScope } = module5;
+const { skillOptions, skillPanel, skillShortcut, skillTag } = module19;
+const { CLOS, COURSE, DEMO_STUDENT, studentName } = module3;
+const { learnerHistory, mastery, recommend } = module4;
+const { analysisNav, badge, button, cloChip, empty, esc, heading, icon, letter, pct, routeLink, subjectArt } = module17;
+
+
+
+
+
+
+
+const HISTORY_PAGE_SIZE = 12;
+const orderedStudents = state => [...state.students].sort((a,b) => a.id.localeCompare(b.id,'en',{numeric:true}));
+const learnerLabel = student => studentName(student) + ' · ' + student.id;
+const searchKey = text => text.trim().normalize('NFC').toLocaleLowerCase('th-TH');
+const correctCount = stats => 'ถูกล่าสุด ' + stats.correct + '/' + stats.assessed + ' ข้อ';
+const assessedCount = stats => 'ประเมินแล้ว ' + stats.assessed + '/' + stats.available + ' ข้อ';
+const coverage = stats => pct(stats.available ? stats.assessed / stats.available * 100 : null,'ไม่มีข้อที่อนุมัติ');
+
+function learnerRoster(state,search) {
+  const query = searchKey(search);
+  const students = orderedStudents(state).filter(student => searchKey(learnerLabel(student)).includes(query));
+  return {
+    count:'พบ ' + students.length + ' จาก ' + state.students.length + ' คน',
+    html:students.length ? `<ul class="learner-roster">${students.map(student => {
+      const stats = mastery(state,[student.id]);
+      return `<li class="roster-row"><div class="roster-name"><span class="avatar">${icon('user',20)}</span>
+        <div><strong>${esc(studentName(student))}</strong><small>${esc(student.id)}</small></div></div>
+        <dl class="roster-stats"><div><dt>คะแนนความเข้าใจ</dt><dd><strong>${pct(stats.percent)}</strong><small>${correctCount(stats)}</small></dd></div>
+        <div><dt>ความครอบคลุม</dt><dd><strong>${coverage(stats)}</strong><small>${assessedCount(stats)}</small></dd></div>
+        <div><dt>ครั้งที่ส่ง</dt><dd><strong>${stats.attempts}</strong></dd></div></dl>
+        <a class="btn secondary roster-link" href="#faculty/learners/${encodeURIComponent(student.id)}"
+          aria-label="${esc('ดูผลของ ' + learnerLabel(student))}">ดูผล ${icon('chevron',16)}</a></li>`;
+    }).join('')}</ul>` : empty('ไม่พบผู้เรียน','ลองค้นชื่อสมมติ รหัสผู้เรียน หรือล้างตัวกรอง')
+  };
+}
+
+function facultyLearners(state,search) {
+  const roster = learnerRoster(state,search);
+  return heading('ผลรายบุคคล','ดูคำตอบและความก้าวหน้าของผู้เรียนจำลอง หน้าฝึกของนักศึกษาใช้รหัส ' + DEMO_STUDENT) +
+    analysisNav('learners') + `<section class="card roster-card" aria-labelledby="roster-heading">
+      <h2 id="roster-heading">รายชื่อผู้เรียนจำลอง</h2><div class="learner-controls">
+      <label class="search-label"><span class="sr-only">ค้นหาผู้เรียนตามชื่อหรือรหัส</span>${icon('search',18)}
+        <input id="learner-search" type="search" placeholder="ค้นชื่อหรือรหัส เช่น S01" value="${esc(search)}"></label>
+      ${button('ล้างตัวกรอง','clear-learners','btn quiet')}</div>
+      <p class="results-count" id="learner-count" role="status" aria-atomic="true">${roster.count}</p>
+      <div id="learner-results">${roster.html}</div></section>`;
+}
+
+const standings = {
+  current:['ล่าสุดที่ใช้คิดคะแนน','teal'],
+  repeat:['คำตอบก่อนหน้าในฉบับเดียวกัน','neutral'],
+  retired:['ข้อสอบฉบับเดิม · ไม่นับคะแนน','violet']
+};
+
+const submissionDate = new Intl.DateTimeFormat('th-TH',{
+  day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Bangkok'
+});
+
+function submittedAt(value) {
+  return Number.isFinite(Date.parse(value))
+    ? `<time datetime="${esc(value)}">${submissionDate.format(new Date(value))} น.</time>` : 'ไม่ระบุวันที่';
+}
+
+function filteredAttempts(state,studentId,filters) {
+  return learnerHistory(state,studentId).filter(({ attempt,revision,standing }) =>
+    (filters.scope !== 'missed' || (standing === 'current' && !attempt.correct)) &&
+    matchesQuestionScope(revision,filters) &&
+    (!filters.origin || (attempt.dataOrigin ?? 'DEMO_INTERACTION') === filters.origin));
+}
+
+function attemptRows(rows,offset = 0) {
+  return rows.slice(offset,offset + HISTORY_PAGE_SIZE).map(({ attempt,revision,standing },index) => {
+    const seed = attempt.dataOrigin === 'SEED';
+    return `<details class="learner-attempt" data-submission="${esc(attempt.id)}" data-standing="${standing}">
+      <summary data-attempt-index="${index + offset}"><span class="attempt-body">
+        <span class="attempt-meta">${cloChip(revision.clo)}${skillTag(revision)}<span>${esc(attempt.questionId)} · ฉบับ ${esc(revision.id)}</span></span>
+        <strong class="attempt-title">${esc(revision.title)}</strong>
+        <small class="attempt-date">${submittedAt(attempt.at)} · ${seed ? 'ตัวอย่างตั้งต้น' : 'กิจกรรมทดลอง'}</small>
+        <span class="attempt-badges"><span class="badge ${attempt.correct ? 'teal' : 'amber'}">
+          ${icon(attempt.correct ? 'check' : 'close',14)} ${attempt.correct ? 'ตอบถูก' : 'ตอบไม่ถูก'}</span>${badge(...standings[standing])}</span>
+      </span><span class="attempt-disclosure">${icon('down',18)}</span></summary>
+      <div class="attempt-explanation"><p class="question-stem">${esc(revision.stem)}</p>
+        <dl><div><dt>คำตอบที่เลือก</dt><dd>${letter(attempt.answer)}. ${esc(revision.choices[attempt.answer])}</dd></div>
+        <div><dt>เฉลย</dt><dd>${letter(revision.answer)}. ${esc(revision.choices[revision.answer])}</dd></div>
+        <div><dt>คำอธิบายเมื่อส่งคำตอบ</dt><dd>${esc(revision.rationale)}</dd></div></dl></div></details>`;
+  }).join('');
+}
+
+const attemptCount = (shown,total) => 'แสดง ' + Math.min(shown,total) + ' จาก ' + total + ' ครั้ง';
+const noAttempts = total => total
+  ? empty('ไม่พบคำตอบตามตัวกรอง','ลองเลือกดูคำตอบทั้งหมด หรือเปลี่ยนหัวข้อ ระดับโจทย์ หรือที่มาของข้อมูล')
+  : empty('ยังไม่มีประวัติการส่งคำตอบ','เมื่อมีการส่งคำตอบจริงในชุดฝึก ประวัติจะแสดงที่นี่');
+
+function historyPanel(state,student,filters,total) {
+  const rows = filteredAttempts(state,student.id,filters);
+  const option = (value,label,selected) => `<option value="${esc(value)}"${value === selected ? ' selected' : ''}>${esc(label)}</option>`;
+  return `<section class="card learner-history" aria-labelledby="attempt-heading">
+    <div class="card-head"><div><h2 id="attempt-heading" tabindex="-1">ประวัติการตอบ</h2>
+    <p>เปิดแต่ละข้อเพื่อดูโจทย์และเฉลยฉบับที่ใช้ตอนตอบ เรียงตามการส่งล่าสุดและแสดงเวลาไทย</p></div></div>
+    <div class="attempt-filters"><label>รายการ<select id="attempt-scope">${option('all','คำตอบทั้งหมด',filters.scope)}
+      ${option('missed','ข้อที่ยังตอบผิดล่าสุด',filters.scope)}</select></label>
+    <label>หัวข้อ<select id="attempt-clo">${option('','ทุก CLO',filters.clo)}
+      ${CLOS.map(clo => option(clo.id,clo.id,filters.clo)).join('')}</select></label>
+    <label>ระดับโจทย์<select id="attempt-skill">${skillOptions(filters.skillLevel,{empty:'ทุกระดับ',unclassified:true})}</select></label>
+    <label>ที่มา<select id="attempt-origin">${option('','ทุกกิจกรรม',filters.origin)}
+      ${option('SEED','ตัวอย่างตั้งต้น',filters.origin)}${option('DEMO_INTERACTION','กิจกรรมทดลอง',filters.origin)}</select></label></div>
+    <p class="results-count" id="attempt-count" role="status" aria-atomic="true">${attemptCount(HISTORY_PAGE_SIZE,rows.length)}</p>
+    <div class="attempt-list" id="attempt-list">${rows.length ? attemptRows(rows) : noAttempts(total)}</div>
+    <div class="attempt-more" id="attempt-more"${rows.length > HISTORY_PAGE_SIZE ? '' : ' hidden'}>
+      ${button('แสดงคำตอบเพิ่ม','more-attempts','btn secondary','down')}</div></section>`;
+}
+
+function cloResult(clo) {
+  return `<article class="mastery-outcome surface-${clo.color}"><div class="outcome-cover">${subjectArt(clo.art)}
+    <div>${cloChip(clo.id)}<h3>${esc(clo.name)}</h3></div></div>
+    <strong class="learner-clo-score">${pct(clo.percent)}</strong>
+    <span class="outcome-track" aria-hidden="true"><span class="${clo.color}" style="width:${clo.percent ?? 0}%"></span></span>
+    <p>${correctCount(clo)}</p><small>${assessedCount(clo)} · ${coverage(clo)}</small></article>`;
+}
+
+function facultyLearner(state,student,mode,filters,skillFilters) {
+  const back = routeLink('faculty','learners','กลับรายชื่อผู้เรียน','btn quiet');
+  const navigation = analysisNav('learners') + '<div class="learner-back">' + back + '</div>';
+  if (!student) return navigation + heading('ไม่พบผู้เรียน') +
+    `<div class="card">${empty('รหัสผู้เรียนไม่อยู่ในเดโมนี้','กลับไปเลือกรหัสจากรายชื่อผู้เรียนจำลอง')}</div>`;
+
+  const stats = mastery(state,[student.id]);
+  const next = recommend(state,student.id);
+  const missed = filteredAttempts(state,student.id,{scope:'missed'}).length;
+  const reason = next.available === 0 ? 'จะฝึกได้เมื่อมีข้อสอบอนุมัติในหัวข้อนี้'
+    : next.percent === null ? 'หัวข้อนี้ยังไม่มีคำตอบที่ใช้ประเมิน'
+    : next.forCoverage ? assessedCount(next) + ' ลองข้อที่ยังไม่ได้ประเมินเพื่อเพิ่มความครอบคลุม'
+    : 'ตอบถูกล่าสุด ' + next.correct + ' จาก ' + next.assessed + ' ข้อที่ประเมินในหัวข้อนี้';
+  const local = mode === 'ready' ? 'ผลฝึกเก็บในเบราว์เซอร์นี้เท่านั้น' : 'การเปลี่ยนแปลงรอบนี้อยู่ชั่วคราวในแท็บนี้';
+  const picker = `<form class="learner-switch" data-form="switch-learner"><label>สลับผู้เรียน
+    <select name="student" required>${orderedStudents(state).map(person =>
+      `<option value="${esc(person.id)}"${person.id === student.id ? ' selected' : ''}>${esc(learnerLabel(person))}</option>`).join('')}</select></label>
+    <button type="submit" class="btn secondary">ดูผล</button></form>`;
+  return navigation + heading(learnerLabel(student),'ผู้เรียนจำลองในรายวิชา' + COURSE,picker + printButton()) +
+    `<section class="learner-summary" aria-labelledby="learner-summary-heading">
+    <h2 id="learner-summary-heading" class="sr-only">ภาพรวมผู้เรียน</h2><dl class="learner-facts">
+    <div><dt>คะแนนความเข้าใจ</dt><dd><strong>${pct(stats.percent)}</strong><small>${correctCount(stats)}</small></dd></div>
+    <div><dt>ความครอบคลุม</dt><dd><strong>${coverage(stats)}</strong><small>${assessedCount(stats)}</small></dd></div>
+    <div><dt>ส่งคำตอบทั้งหมด</dt><dd><strong>${stats.attempts} <span>ครั้ง</span></strong><small>รวมการตอบซ้ำและข้อสอบฉบับก่อนหน้า</small></dd></div></dl>
+    <p class="simulation-caption">${local} · หน้าฝึกของนักศึกษาใช้รหัส ${DEMO_STUDENT}</p><div class="learner-skill-shortcut">${skillShortcut()}</div></section>
+    <section class="learner-review" aria-labelledby="learner-review-heading"><span class="tile violet">${icon('book',21)}</span>
+      <div><h2 id="learner-review-heading">หัวข้อชวนทบทวน</h2><p><strong>${esc(next.name)}</strong></p><p>${esc(reason)}</p>
+        ${missed ? `<p>รวมทุก CLO ยังมี ${missed} ข้อที่ตอบผิดล่าสุด</p>` : stats.assessed ? '<p>ยังไม่มีข้อที่ตอบผิดในคำตอบล่าสุดของข้อสอบฉบับปัจจุบัน</p>' : ''}</div>
+      ${missed ? button('ดูข้อที่ยังตอบผิด','show-missed','btn secondary','down') : ''}</section>
+    <section class="learner-outcomes" aria-labelledby="learner-clo-heading"><h2 id="learner-clo-heading">ความเข้าใจราย CLO</h2>
+      <div class="mastery-outcomes">${stats.byClo.map(cloResult).join('')}</div></section>
+    ${skillPanel(state,[student.id],'learner',skillFilters)}${historyPanel(state,student,filters,stats.attempts)}`;
+}
+
+return { HISTORY_PAGE_SIZE, learnerRoster, facultyLearners, filteredAttempts, attemptRows, attemptCount, noAttempts, facultyLearner };
+})();
+const module29 = (() => {
+const { CLOS } = module3;
+const { skillLabel } = module5;
+const { matchingRoomPlan, roomNextStep, roomReport } = module22;
+const { button, esc } = module17;
+
+
+
+
+
+const warning = 'ข้อเสนออิงข้อมูลสมมติจากผู้ส่งผลกลับเท่านั้น ยังใช้ยืนยันผลสัมฤทธิ์ทางการเรียนไม่ได้';
+const dateTime = new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'medium',timeZone:'Asia/Bangkok'});
+const textLimit = 1500;
+
+function createRoomActivity(state,room,scope,at = new Date()) {
+  const group = scope === 'group';
+  const players = group ? room.submissions : room.submissions.filter(person => person.playerId === scope);
+  if (!players.length) return null;
+
+  const {book} = room;
+  const report = roomReport(book,players);
+  const next = roomNextStep(state,book,report,players.length);
+  const item = next.item ?? report.questions[0];
+  const plan = next.item ? next.plan : matchingRoomPlan(state,book.questions[item.number - 1]);
+  const context = [
+    'สรุป ณ ' + dateTime.format(at) + ' น. (เวลาไทย ตามชุดผลที่แสดงตอนเปิดร่าง)',
+    'ห้อง ' + book.name + ' · ' + book.roomId,
+    'ขอบเขต ' + (group ? 'รวมผู้ส่งผลในห้อง' : 'รหัสสมมติ ' + scope),
+    'ผู้ส่งผลกลับทั้งห้อง ' + room.submissions.length + ' คน · ใช้ในสรุปนี้ ' + players.length + ' คน',
+    (next.kind === 'extend' ? 'ข้อตัวอย่างสำหรับต่อยอด ' : 'ข้อที่เสนอให้ใช้ ') +
+      item.title + ' · ' + item.revisionId + ' · ' +
+      CLOS.find(clo => clo.id === item.clo).name + ' (' + item.clo + ') · ' + skillLabel(item.skillLevel),
+    plan ? 'แผนต้นทาง ' + plan.title + ' · หัวข้อ ' + plan.topic : 'ไม่มีแผนต้นทางที่ตรงกับข้อฉบับนี้ในคลัง',
+    ...(plan ? ['กิจกรรมเดิมของหัวข้อนี้ ' + (plan.activities.join(' / ') || 'ยังไม่ได้ระบุ')] : [])
+  ];
+  const evidence = [
+    'ทั้งชุด · ตอบถูก ' + report.correct + ' · ยังไม่ถูก ' + (report.assessed - report.correct) +
+      ' · ประเมินแล้ว ' + report.assessed + '/' + report.available + ' คู่ผู้เล่น–ข้อสอบ',
+    'ทั้งชุด · ข้ามครั้งล่าสุด ' + report.skipped + ' · ยังไม่ประเมิน ' + report.unassessed + ' คู่ผู้เล่น–ข้อสอบ',
+    'เฉพาะข้อนี้ · ตอบถูก ' + item.correct + ' · ยังไม่ถูก ' + (item.assessed - item.correct) +
+      ' · ประเมินแล้ว ' + item.assessed + '/' + item.available + ' คน',
+    'เฉพาะข้อนี้ · ข้ามครั้งล่าสุด ' + item.skipped + ' · ยังไม่ประเมิน ' + item.unassessed + ' คน',
+    'ประเมินจากคำตอบที่ส่งล่าสุด การข้ามครั้งล่าสุดอาจเกิดหลังจากมีคำตอบที่ประเมินไว้แล้ว'
+  ];
+  const followupRule = 'ใช้ข้อ ' + item.revisionId + ' ฉบับเดิม แยกตามรหัสสมมติของผู้ที่ลองซ้ำ';
+  const followup = next.kind === 'collect'
+    ? 'ชวนผู้ที่ยังไม่มีคำตอบให้ลองทำข้อเดิม บันทึกผู้ที่ตอบและผู้ที่ข้ามแยกกัน แล้วค่อยพิจารณาแนวทางทบทวน'
+    : 'ให้ลองตอบอีกครั้งหลังทำกิจกรรม เปรียบเทียบคำตอบที่ส่งก่อนและหลังของคนเดียวกัน และบันทึกการข้ามแยกไว้';
+  return {roomId:book.roomId,context,evidence,activity:next.message,followupRule,followup};
+}
+
+function roomActivityBody(draft) {
+  const lines = values => '<ul>' + values.map(line => '<li>' + esc(line) + '</li>').join('') + '</ul>';
+  return `<p class="muted">ร่างนี้ยังไม่เก็บในเว็บ ตรวจว่าได้ไฟล์หรือคัดลอกแผนย่อยไว้ก่อนปิดร่าง หากต้องการใช้ผลใหม่ ให้โหลดหน้าห้องอีกครั้งแล้วเปิดร่างใหม่</p>
+    <p class="simulation-caption">${warning}</p>
+    <h3>ข้อมูลที่ใช้สรุป</h3>${lines(draft.context)}
+    <h3>หลักฐานจากห้อง</h3>${lines(draft.evidence)}
+    <form data-form="room-activity-download">
+      <label class="field">ข้อเสนอปรับกิจกรรม<textarea name="activity" rows="3" maxlength="${textLimit}" required>${esc(draft.activity)}</textarea></label>
+      <p id="room-followup-rule">${esc(draft.followupRule)}</p>
+      <label class="field">วิธีติดตามผล<textarea name="followup" rows="3" maxlength="${textLimit}" aria-describedby="room-followup-rule" required>${esc(draft.followup)}</textarea></label>
+      <p class="form-error" data-error role="alert" tabindex="-1"></p>
+      <div class="actions"><button class="btn primary" type="submit">ยืนยันและดาวน์โหลด .txt</button>
+        ${button('ปิดร่าง','close','btn quiet')}</div>
+      <p id="room-activity-status" role="status"></p>
+      <div id="room-activity-copy" hidden>
+        <label class="field" for="room-activity-text">ข้อความแผนย่อยที่ยืนยันแล้ว
+          <textarea id="room-activity-text" rows="5" readonly></textarea></label>
+        ${button('เลือกข้อความทั้งหมด','room-activity-select','btn secondary')}
+      </div>
+    </form>`;
+}
+
+function roomActivityText(draft,activity,followup) {
+  const edits = [activity.trim(),followup.trim()];
+  if (edits.some(text => !text || text.length > textLimit))
+    throw Error('กรอกกิจกรรมและวิธีติดตามผลอย่างละไม่เกิน 1,500 ตัวอักษร');
+  return ['แผนย่อยปรับกิจกรรมจากผลห้อง',...draft.context,'',warning,
+    '', 'หลักฐานจากห้อง',...draft.evidence,
+    '', 'ข้อเสนอปรับกิจกรรม',edits[0],
+    '', 'วิธีติดตามผล',draft.followupRule,edits[1],''].join('\n');
+}
+
+return { createRoomActivity, roomActivityBody, roomActivityText };
+})();
+const module32 = (() => {
+
+/*
+qrcode-generator 2.0.4, https://github.com/kazuhikoarase/qrcode-generator
+Source package/dist/qrcode.mjs. Only the redundant default export was removed
+for the local named-export bundler. Distributed under the MIT License.
+
+Copyright (c) 2009 Kazuhiko Arase
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+//---------------------------------------------------------------------
+//
+// QR Code Generator for JavaScript
+//
+// Copyright (c) 2009 Kazuhiko Arase
+//
+// URL: http://www.d-project.com/
+//
+// Licensed under the MIT license:
+//  http://www.opensource.org/licenses/mit-license.php
+//
+// The word 'QR Code' is registered trademark of
+// DENSO WAVE INCORPORATED
+//  http://www.denso-wave.com/qrcode/faqpatent-e.html
+//
+//---------------------------------------------------------------------
+
+//---------------------------------------------------------------------
+// qrcode
+//---------------------------------------------------------------------
+
+/**
+ * qrcode
+ * @param typeNumber 1 to 40
+ * @param errorCorrectionLevel 'L','M','Q','H'
+ */
+const qrcode = function(typeNumber, errorCorrectionLevel) {
+
+  const PAD0 = 0xEC;
+  const PAD1 = 0x11;
+
+  let _typeNumber = typeNumber;
+  const _errorCorrectionLevel = QRErrorCorrectionLevel[errorCorrectionLevel];
+  let _modules = null;
+  let _moduleCount = 0;
+  let _dataCache = null;
+  const _dataList = [];
+
+  const _this = {};
+
+  const makeImpl = function(test, maskPattern) {
+
+    _moduleCount = _typeNumber * 4 + 17;
+    _modules = function(moduleCount) {
+      const modules = new Array(moduleCount);
+      for (let row = 0; row < moduleCount; row += 1) {
+        modules[row] = new Array(moduleCount);
+        for (let col = 0; col < moduleCount; col += 1) {
+          modules[row][col] = null;
+        }
+      }
+      return modules;
+    }(_moduleCount);
+
+    setupPositionProbePattern(0, 0);
+    setupPositionProbePattern(_moduleCount - 7, 0);
+    setupPositionProbePattern(0, _moduleCount - 7);
+    setupPositionAdjustPattern();
+    setupTimingPattern();
+    setupTypeInfo(test, maskPattern);
+
+    if (_typeNumber >= 7) {
+      setupTypeNumber(test);
+    }
+
+    if (_dataCache == null) {
+      _dataCache = createData(_typeNumber, _errorCorrectionLevel, _dataList);
+    }
+
+    mapData(_dataCache, maskPattern);
+  };
+
+  const setupPositionProbePattern = function(row, col) {
+
+    for (let r = -1; r <= 7; r += 1) {
+
+      if (row + r <= -1 || _moduleCount <= row + r) continue;
+
+      for (let c = -1; c <= 7; c += 1) {
+
+        if (col + c <= -1 || _moduleCount <= col + c) continue;
+
+        if ( (0 <= r && r <= 6 && (c == 0 || c == 6) )
+            || (0 <= c && c <= 6 && (r == 0 || r == 6) )
+            || (2 <= r && r <= 4 && 2 <= c && c <= 4) ) {
+          _modules[row + r][col + c] = true;
+        } else {
+          _modules[row + r][col + c] = false;
+        }
+      }
+    }
+  };
+
+  const getBestMaskPattern = function() {
+
+    let minLostPoint = 0;
+    let pattern = 0;
+
+    for (let i = 0; i < 8; i += 1) {
+
+      makeImpl(true, i);
+
+      const lostPoint = QRUtil.getLostPoint(_this);
+
+      if (i == 0 || minLostPoint > lostPoint) {
+        minLostPoint = lostPoint;
+        pattern = i;
+      }
+    }
+
+    return pattern;
+  };
+
+  const setupTimingPattern = function() {
+
+    for (let r = 8; r < _moduleCount - 8; r += 1) {
+      if (_modules[r][6] != null) {
+        continue;
+      }
+      _modules[r][6] = (r % 2 == 0);
+    }
+
+    for (let c = 8; c < _moduleCount - 8; c += 1) {
+      if (_modules[6][c] != null) {
+        continue;
+      }
+      _modules[6][c] = (c % 2 == 0);
+    }
+  };
+
+  const setupPositionAdjustPattern = function() {
+
+    const pos = QRUtil.getPatternPosition(_typeNumber);
+
+    for (let i = 0; i < pos.length; i += 1) {
+
+      for (let j = 0; j < pos.length; j += 1) {
+
+        const row = pos[i];
+        const col = pos[j];
+
+        if (_modules[row][col] != null) {
+          continue;
+        }
+
+        for (let r = -2; r <= 2; r += 1) {
+
+          for (let c = -2; c <= 2; c += 1) {
+
+            if (r == -2 || r == 2 || c == -2 || c == 2
+                || (r == 0 && c == 0) ) {
+              _modules[row + r][col + c] = true;
+            } else {
+              _modules[row + r][col + c] = false;
+            }
+          }
+        }
+      }
+    }
+  };
+
+  const setupTypeNumber = function(test) {
+
+    const bits = QRUtil.getBCHTypeNumber(_typeNumber);
+
+    for (let i = 0; i < 18; i += 1) {
+      const mod = (!test && ( (bits >> i) & 1) == 1);
+      _modules[Math.floor(i / 3)][i % 3 + _moduleCount - 8 - 3] = mod;
+    }
+
+    for (let i = 0; i < 18; i += 1) {
+      const mod = (!test && ( (bits >> i) & 1) == 1);
+      _modules[i % 3 + _moduleCount - 8 - 3][Math.floor(i / 3)] = mod;
+    }
+  };
+
+  const setupTypeInfo = function(test, maskPattern) {
+
+    const data = (_errorCorrectionLevel << 3) | maskPattern;
+    const bits = QRUtil.getBCHTypeInfo(data);
+
+    // vertical
+    for (let i = 0; i < 15; i += 1) {
+
+      const mod = (!test && ( (bits >> i) & 1) == 1);
+
+      if (i < 6) {
+        _modules[i][8] = mod;
+      } else if (i < 8) {
+        _modules[i + 1][8] = mod;
+      } else {
+        _modules[_moduleCount - 15 + i][8] = mod;
+      }
+    }
+
+    // horizontal
+    for (let i = 0; i < 15; i += 1) {
+
+      const mod = (!test && ( (bits >> i) & 1) == 1);
+
+      if (i < 8) {
+        _modules[8][_moduleCount - i - 1] = mod;
+      } else if (i < 9) {
+        _modules[8][15 - i - 1 + 1] = mod;
+      } else {
+        _modules[8][15 - i - 1] = mod;
+      }
+    }
+
+    // fixed module
+    _modules[_moduleCount - 8][8] = (!test);
+  };
+
+  const mapData = function(data, maskPattern) {
+
+    let inc = -1;
+    let row = _moduleCount - 1;
+    let bitIndex = 7;
+    let byteIndex = 0;
+    const maskFunc = QRUtil.getMaskFunction(maskPattern);
+
+    for (let col = _moduleCount - 1; col > 0; col -= 2) {
+
+      if (col == 6) col -= 1;
+
+      while (true) {
+
+        for (let c = 0; c < 2; c += 1) {
+
+          if (_modules[row][col - c] == null) {
+
+            let dark = false;
+
+            if (byteIndex < data.length) {
+              dark = ( ( (data[byteIndex] >>> bitIndex) & 1) == 1);
+            }
+
+            const mask = maskFunc(row, col - c);
+
+            if (mask) {
+              dark = !dark;
+            }
+
+            _modules[row][col - c] = dark;
+            bitIndex -= 1;
+
+            if (bitIndex == -1) {
+              byteIndex += 1;
+              bitIndex = 7;
+            }
+          }
+        }
+
+        row += inc;
+
+        if (row < 0 || _moduleCount <= row) {
+          row -= inc;
+          inc = -inc;
+          break;
+        }
+      }
+    }
+  };
+
+  const createBytes = function(buffer, rsBlocks) {
+
+    let offset = 0;
+
+    let maxDcCount = 0;
+    let maxEcCount = 0;
+
+    const dcdata = new Array(rsBlocks.length);
+    const ecdata = new Array(rsBlocks.length);
+
+    for (let r = 0; r < rsBlocks.length; r += 1) {
+
+      const dcCount = rsBlocks[r].dataCount;
+      const ecCount = rsBlocks[r].totalCount - dcCount;
+
+      maxDcCount = Math.max(maxDcCount, dcCount);
+      maxEcCount = Math.max(maxEcCount, ecCount);
+
+      dcdata[r] = new Array(dcCount);
+
+      for (let i = 0; i < dcdata[r].length; i += 1) {
+        dcdata[r][i] = 0xff & buffer.getBuffer()[i + offset];
+      }
+      offset += dcCount;
+
+      const rsPoly = QRUtil.getErrorCorrectPolynomial(ecCount);
+      const rawPoly = qrPolynomial(dcdata[r], rsPoly.getLength() - 1);
+
+      const modPoly = rawPoly.mod(rsPoly);
+      ecdata[r] = new Array(rsPoly.getLength() - 1);
+      for (let i = 0; i < ecdata[r].length; i += 1) {
+        const modIndex = i + modPoly.getLength() - ecdata[r].length;
+        ecdata[r][i] = (modIndex >= 0)? modPoly.getAt(modIndex) : 0;
+      }
+    }
+
+    let totalCodeCount = 0;
+    for (let i = 0; i < rsBlocks.length; i += 1) {
+      totalCodeCount += rsBlocks[i].totalCount;
+    }
+
+    const data = new Array(totalCodeCount);
+    let index = 0;
+
+    for (let i = 0; i < maxDcCount; i += 1) {
+      for (let r = 0; r < rsBlocks.length; r += 1) {
+        if (i < dcdata[r].length) {
+          data[index] = dcdata[r][i];
+          index += 1;
+        }
+      }
+    }
+
+    for (let i = 0; i < maxEcCount; i += 1) {
+      for (let r = 0; r < rsBlocks.length; r += 1) {
+        if (i < ecdata[r].length) {
+          data[index] = ecdata[r][i];
+          index += 1;
+        }
+      }
+    }
+
+    return data;
+  };
+
+  const createData = function(typeNumber, errorCorrectionLevel, dataList) {
+
+    const rsBlocks = QRRSBlock.getRSBlocks(typeNumber, errorCorrectionLevel);
+
+    const buffer = qrBitBuffer();
+
+    for (let i = 0; i < dataList.length; i += 1) {
+      const data = dataList[i];
+      buffer.put(data.getMode(), 4);
+      buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
+      data.write(buffer);
+    }
+
+    // calc num max data.
+    let totalDataCount = 0;
+    for (let i = 0; i < rsBlocks.length; i += 1) {
+      totalDataCount += rsBlocks[i].dataCount;
+    }
+
+    if (buffer.getLengthInBits() > totalDataCount * 8) {
+      throw 'code length overflow. ('
+        + buffer.getLengthInBits()
+        + '>'
+        + totalDataCount * 8
+        + ')';
+    }
+
+    // end code
+    if (buffer.getLengthInBits() + 4 <= totalDataCount * 8) {
+      buffer.put(0, 4);
+    }
+
+    // padding
+    while (buffer.getLengthInBits() % 8 != 0) {
+      buffer.putBit(false);
+    }
+
+    // padding
+    while (true) {
+
+      if (buffer.getLengthInBits() >= totalDataCount * 8) {
+        break;
+      }
+      buffer.put(PAD0, 8);
+
+      if (buffer.getLengthInBits() >= totalDataCount * 8) {
+        break;
+      }
+      buffer.put(PAD1, 8);
+    }
+
+    return createBytes(buffer, rsBlocks);
+  };
+
+  _this.addData = function(data, mode) {
+
+    mode = mode || 'Byte';
+
+    let newData = null;
+
+    switch(mode) {
+    case 'Numeric' :
+      newData = qrNumber(data);
+      break;
+    case 'Alphanumeric' :
+      newData = qrAlphaNum(data);
+      break;
+    case 'Byte' :
+      newData = qr8BitByte(data);
+      break;
+    case 'Kanji' :
+      newData = qrKanji(data);
+      break;
+    default :
+      throw 'mode:' + mode;
+    }
+
+    _dataList.push(newData);
+    _dataCache = null;
+  };
+
+  _this.isDark = function(row, col) {
+    if (row < 0 || _moduleCount <= row || col < 0 || _moduleCount <= col) {
+      throw row + ',' + col;
+    }
+    return _modules[row][col];
+  };
+
+  _this.getModuleCount = function() {
+    return _moduleCount;
+  };
+
+  _this.make = function() {
+    if (_typeNumber < 1) {
+      let typeNumber = 1;
+
+      for (; typeNumber < 40; typeNumber++) {
+        const rsBlocks = QRRSBlock.getRSBlocks(typeNumber, _errorCorrectionLevel);
+        const buffer = qrBitBuffer();
+
+        for (let i = 0; i < _dataList.length; i++) {
+          const data = _dataList[i];
+          buffer.put(data.getMode(), 4);
+          buffer.put(data.getLength(), QRUtil.getLengthInBits(data.getMode(), typeNumber) );
+          data.write(buffer);
+        }
+
+        let totalDataCount = 0;
+        for (let i = 0; i < rsBlocks.length; i++) {
+          totalDataCount += rsBlocks[i].dataCount;
+        }
+
+        if (buffer.getLengthInBits() <= totalDataCount * 8) {
+          break;
+        }
+      }
+
+      _typeNumber = typeNumber;
+    }
+
+    makeImpl(false, getBestMaskPattern() );
+  };
+
+  _this.createTableTag = function(cellSize, margin) {
+
+    cellSize = cellSize || 2;
+    margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+    let qrHtml = '';
+
+    qrHtml += '<table style="';
+    qrHtml += ' border-width: 0px; border-style: none;';
+    qrHtml += ' border-collapse: collapse;';
+    qrHtml += ' padding: 0px; margin: ' + margin + 'px;';
+    qrHtml += '">';
+    qrHtml += '<tbody>';
+
+    for (let r = 0; r < _this.getModuleCount(); r += 1) {
+
+      qrHtml += '<tr>';
+
+      for (let c = 0; c < _this.getModuleCount(); c += 1) {
+        qrHtml += '<td style="';
+        qrHtml += ' border-width: 0px; border-style: none;';
+        qrHtml += ' border-collapse: collapse;';
+        qrHtml += ' padding: 0px; margin: 0px;';
+        qrHtml += ' width: ' + cellSize + 'px;';
+        qrHtml += ' height: ' + cellSize + 'px;';
+        qrHtml += ' background-color: ';
+        qrHtml += _this.isDark(r, c)? '#000000' : '#ffffff';
+        qrHtml += ';';
+        qrHtml += '"/>';
+      }
+
+      qrHtml += '</tr>';
+    }
+
+    qrHtml += '</tbody>';
+    qrHtml += '</table>';
+
+    return qrHtml;
+  };
+
+  _this.createSvgTag = function(cellSize, margin, alt, title) {
+
+    let opts = {};
+    if (typeof arguments[0] == 'object') {
+      // Called by options.
+      opts = arguments[0];
+      // overwrite cellSize and margin.
+      cellSize = opts.cellSize;
+      margin = opts.margin;
+      alt = opts.alt;
+      title = opts.title;
+    }
+
+    cellSize = cellSize || 2;
+    margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+    // Compose alt property surrogate
+    alt = (typeof alt === 'string') ? {text: alt} : alt || {};
+    alt.text = alt.text || null;
+    alt.id = (alt.text) ? alt.id || 'qrcode-description' : null;
+
+    // Compose title property surrogate
+    title = (typeof title === 'string') ? {text: title} : title || {};
+    title.text = title.text || null;
+    title.id = (title.text) ? title.id || 'qrcode-title' : null;
+
+    const size = _this.getModuleCount() * cellSize + margin * 2;
+    let c, mc, r, mr, qrSvg='', rect;
+
+    rect = 'l' + cellSize + ',0 0,' + cellSize +
+      ' -' + cellSize + ',0 0,-' + cellSize + 'z ';
+
+    qrSvg += '<svg version="1.1" xmlns="http://www.w3.org/2000/svg"';
+    qrSvg += !opts.scalable ? ' width="' + size + 'px" height="' + size + 'px"' : '';
+    qrSvg += ' viewBox="0 0 ' + size + ' ' + size + '" ';
+    qrSvg += ' preserveAspectRatio="xMinYMin meet"';
+    qrSvg += (title.text || alt.text) ? ' role="img" aria-labelledby="' +
+        escapeXml([title.id, alt.id].join(' ').trim() ) + '"' : '';
+    qrSvg += '>';
+    qrSvg += (title.text) ? '<title id="' + escapeXml(title.id) + '">' +
+        escapeXml(title.text) + '</title>' : '';
+    qrSvg += (alt.text) ? '<description id="' + escapeXml(alt.id) + '">' +
+        escapeXml(alt.text) + '</description>' : '';
+    qrSvg += '<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>';
+    qrSvg += '<path d="';
+
+    for (r = 0; r < _this.getModuleCount(); r += 1) {
+      mr = r * cellSize + margin;
+      for (c = 0; c < _this.getModuleCount(); c += 1) {
+        if (_this.isDark(r, c) ) {
+          mc = c*cellSize+margin;
+          qrSvg += 'M' + mc + ',' + mr + rect;
+        }
+      }
+    }
+
+    qrSvg += '" stroke="transparent" fill="black"/>';
+    qrSvg += '</svg>';
+
+    return qrSvg;
+  };
+
+  _this.createDataURL = function(cellSize, margin) {
+
+    cellSize = cellSize || 2;
+    margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+    const size = _this.getModuleCount() * cellSize + margin * 2;
+    const min = margin;
+    const max = size - margin;
+
+    return createDataURL(size, size, function(x, y) {
+      if (min <= x && x < max && min <= y && y < max) {
+        const c = Math.floor( (x - min) / cellSize);
+        const r = Math.floor( (y - min) / cellSize);
+        return _this.isDark(r, c)? 0 : 1;
+      } else {
+        return 1;
+      }
+    } );
+  };
+
+  _this.createImgTag = function(cellSize, margin, alt) {
+
+    cellSize = cellSize || 2;
+    margin = (typeof margin == 'undefined')? cellSize * 4 : margin;
+
+    const size = _this.getModuleCount() * cellSize + margin * 2;
+
+    let img = '';
+    img += '<img';
+    img += '\u0020src="';
+    img += _this.createDataURL(cellSize, margin);
+    img += '"';
+    img += '\u0020width="';
+    img += size;
+    img += '"';
+    img += '\u0020height="';
+    img += size;
+    img += '"';
+    if (alt) {
+      img += '\u0020alt="';
+      img += escapeXml(alt);
+      img += '"';
+    }
+    img += '/>';
+
+    return img;
+  };
+
+  const escapeXml = function(s) {
+    let escaped = '';
+    for (let i = 0; i < s.length; i += 1) {
+      const c = s.charAt(i);
+      switch(c) {
+      case '<': escaped += '&lt;'; break;
+      case '>': escaped += '&gt;'; break;
+      case '&': escaped += '&amp;'; break;
+      case '"': escaped += '&quot;'; break;
+      default : escaped += c; break;
+      }
+    }
+    return escaped;
+  };
+
+  const _createHalfASCII = function(margin) {
+    const cellSize = 1;
+    margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
+
+    const size = _this.getModuleCount() * cellSize + margin * 2;
+    const min = margin;
+    const max = size - margin;
+
+    let y, x, r1, r2, p;
+
+    const blocks = {
+      '██': '█',
+      '█ ': '▀',
+      ' █': '▄',
+      '  ': ' '
+    };
+
+    const blocksLastLineNoMargin = {
+      '██': '▀',
+      '█ ': '▀',
+      ' █': ' ',
+      '  ': ' '
+    };
+
+    let ascii = '';
+    for (y = 0; y < size; y += 2) {
+      r1 = Math.floor((y - min) / cellSize);
+      r2 = Math.floor((y + 1 - min) / cellSize);
+      for (x = 0; x < size; x += 1) {
+        p = '█';
+
+        if (min <= x && x < max && min <= y && y < max && _this.isDark(r1, Math.floor((x - min) / cellSize))) {
+          p = ' ';
+        }
+
+        if (min <= x && x < max && min <= y+1 && y+1 < max && _this.isDark(r2, Math.floor((x - min) / cellSize))) {
+          p += ' ';
+        }
+        else {
+          p += '█';
+        }
+
+        // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
+        ascii += (margin < 1 && y+1 >= max) ? blocksLastLineNoMargin[p] : blocks[p];
+      }
+
+      ascii += '\n';
+    }
+
+    if (size % 2 && margin > 0) {
+      return ascii.substring(0, ascii.length - size - 1) + Array(size+1).join('▀');
+    }
+
+    return ascii.substring(0, ascii.length-1);
+  };
+
+  _this.createASCII = function(cellSize, margin) {
+    cellSize = cellSize || 1;
+
+    if (cellSize < 2) {
+      return _createHalfASCII(margin);
+    }
+
+    cellSize -= 1;
+    margin = (typeof margin == 'undefined')? cellSize * 2 : margin;
+
+    const size = _this.getModuleCount() * cellSize + margin * 2;
+    const min = margin;
+    const max = size - margin;
+
+    let y, x, r, p;
+
+    const white = Array(cellSize+1).join('██');
+    const black = Array(cellSize+1).join('  ');
+
+    let ascii = '';
+    let line = '';
+    for (y = 0; y < size; y += 1) {
+      r = Math.floor( (y - min) / cellSize);
+      line = '';
+      for (x = 0; x < size; x += 1) {
+        p = 1;
+
+        if (min <= x && x < max && min <= y && y < max && _this.isDark(r, Math.floor((x - min) / cellSize))) {
+          p = 0;
+        }
+
+        // Output 2 characters per pixel, to create full square. 1 character per pixels gives only half width of square.
+        line += p ? white : black;
+      }
+
+      for (r = 0; r < cellSize; r += 1) {
+        ascii += line + '\n';
+      }
+    }
+
+    return ascii.substring(0, ascii.length-1);
+  };
+
+  _this.renderTo2dContext = function(context, cellSize) {
+    cellSize = cellSize || 2;
+    const length = _this.getModuleCount();
+    for (let row = 0; row < length; row++) {
+      for (let col = 0; col < length; col++) {
+        context.fillStyle = _this.isDark(row, col) ? 'black' : 'white';
+        context.fillRect(col * cellSize, row * cellSize, cellSize, cellSize);
+      }
+    }
+  }
+
+  return _this;
+};
+
+//---------------------------------------------------------------------
+// qrcode.stringToBytes
+//---------------------------------------------------------------------
+
+qrcode.stringToBytes = function(s) {
+  const bytes = [];
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s.charCodeAt(i);
+    bytes.push(c & 0xff);
+  }
+  return bytes;
+};
+
+//---------------------------------------------------------------------
+// qrcode.createStringToBytes
+//---------------------------------------------------------------------
+
+/**
+ * @param unicodeData base64 string of byte array.
+ * [16bit Unicode],[16bit Bytes], ...
+ * @param numChars
+ */
+qrcode.createStringToBytes = function(unicodeData, numChars) {
+
+  // create conversion map.
+
+  const unicodeMap = function() {
+
+    const bin = base64DecodeInputStream(unicodeData);
+    const read = function() {
+      const b = bin.read();
+      if (b == -1) throw 'eof';
+      return b;
+    };
+
+    let count = 0;
+    const unicodeMap = {};
+    while (true) {
+      const b0 = bin.read();
+      if (b0 == -1) break;
+      const b1 = read();
+      const b2 = read();
+      const b3 = read();
+      const k = String.fromCharCode( (b0 << 8) | b1);
+      const v = (b2 << 8) | b3;
+      unicodeMap[k] = v;
+      count += 1;
+    }
+    if (count != numChars) {
+      throw count + ' != ' + numChars;
+    }
+
+    return unicodeMap;
+  }();
+
+  const unknownChar = '?'.charCodeAt(0);
+
+  return function(s) {
+    const bytes = [];
+    for (let i = 0; i < s.length; i += 1) {
+      const c = s.charCodeAt(i);
+      if (c < 128) {
+        bytes.push(c);
+      } else {
+        const b = unicodeMap[s.charAt(i)];
+        if (typeof b == 'number') {
+          if ( (b & 0xff) == b) {
+            // 1byte
+            bytes.push(b);
+          } else {
+            // 2bytes
+            bytes.push(b >>> 8);
+            bytes.push(b & 0xff);
+          }
+        } else {
+          bytes.push(unknownChar);
+        }
+      }
+    }
+    return bytes;
+  };
+};
+
+//---------------------------------------------------------------------
+// QRMode
+//---------------------------------------------------------------------
+
+const QRMode = {
+  MODE_NUMBER :    1 << 0,
+  MODE_ALPHA_NUM : 1 << 1,
+  MODE_8BIT_BYTE : 1 << 2,
+  MODE_KANJI :     1 << 3
+};
+
+//---------------------------------------------------------------------
+// QRErrorCorrectionLevel
+//---------------------------------------------------------------------
+
+const QRErrorCorrectionLevel = {
+  L : 1,
+  M : 0,
+  Q : 3,
+  H : 2
+};
+
+//---------------------------------------------------------------------
+// QRMaskPattern
+//---------------------------------------------------------------------
+
+const QRMaskPattern = {
+  PATTERN000 : 0,
+  PATTERN001 : 1,
+  PATTERN010 : 2,
+  PATTERN011 : 3,
+  PATTERN100 : 4,
+  PATTERN101 : 5,
+  PATTERN110 : 6,
+  PATTERN111 : 7
+};
+
+//---------------------------------------------------------------------
+// QRUtil
+//---------------------------------------------------------------------
+
+const QRUtil = function() {
+
+  const PATTERN_POSITION_TABLE = [
+    [],
+    [6, 18],
+    [6, 22],
+    [6, 26],
+    [6, 30],
+    [6, 34],
+    [6, 22, 38],
+    [6, 24, 42],
+    [6, 26, 46],
+    [6, 28, 50],
+    [6, 30, 54],
+    [6, 32, 58],
+    [6, 34, 62],
+    [6, 26, 46, 66],
+    [6, 26, 48, 70],
+    [6, 26, 50, 74],
+    [6, 30, 54, 78],
+    [6, 30, 56, 82],
+    [6, 30, 58, 86],
+    [6, 34, 62, 90],
+    [6, 28, 50, 72, 94],
+    [6, 26, 50, 74, 98],
+    [6, 30, 54, 78, 102],
+    [6, 28, 54, 80, 106],
+    [6, 32, 58, 84, 110],
+    [6, 30, 58, 86, 114],
+    [6, 34, 62, 90, 118],
+    [6, 26, 50, 74, 98, 122],
+    [6, 30, 54, 78, 102, 126],
+    [6, 26, 52, 78, 104, 130],
+    [6, 30, 56, 82, 108, 134],
+    [6, 34, 60, 86, 112, 138],
+    [6, 30, 58, 86, 114, 142],
+    [6, 34, 62, 90, 118, 146],
+    [6, 30, 54, 78, 102, 126, 150],
+    [6, 24, 50, 76, 102, 128, 154],
+    [6, 28, 54, 80, 106, 132, 158],
+    [6, 32, 58, 84, 110, 136, 162],
+    [6, 26, 54, 82, 110, 138, 166],
+    [6, 30, 58, 86, 114, 142, 170]
+  ];
+  const G15 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0);
+  const G18 = (1 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | (1 << 8) | (1 << 5) | (1 << 2) | (1 << 0);
+  const G15_MASK = (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1);
+
+  const _this = {};
+
+  const getBCHDigit = function(data) {
+    let digit = 0;
+    while (data != 0) {
+      digit += 1;
+      data >>>= 1;
+    }
+    return digit;
+  };
+
+  _this.getBCHTypeInfo = function(data) {
+    let d = data << 10;
+    while (getBCHDigit(d) - getBCHDigit(G15) >= 0) {
+      d ^= (G15 << (getBCHDigit(d) - getBCHDigit(G15) ) );
+    }
+    return ( (data << 10) | d) ^ G15_MASK;
+  };
+
+  _this.getBCHTypeNumber = function(data) {
+    let d = data << 12;
+    while (getBCHDigit(d) - getBCHDigit(G18) >= 0) {
+      d ^= (G18 << (getBCHDigit(d) - getBCHDigit(G18) ) );
+    }
+    return (data << 12) | d;
+  };
+
+  _this.getPatternPosition = function(typeNumber) {
+    return PATTERN_POSITION_TABLE[typeNumber - 1];
+  };
+
+  _this.getMaskFunction = function(maskPattern) {
+
+    switch (maskPattern) {
+
+    case QRMaskPattern.PATTERN000 :
+      return function(i, j) { return (i + j) % 2 == 0; };
+    case QRMaskPattern.PATTERN001 :
+      return function(i, j) { return i % 2 == 0; };
+    case QRMaskPattern.PATTERN010 :
+      return function(i, j) { return j % 3 == 0; };
+    case QRMaskPattern.PATTERN011 :
+      return function(i, j) { return (i + j) % 3 == 0; };
+    case QRMaskPattern.PATTERN100 :
+      return function(i, j) { return (Math.floor(i / 2) + Math.floor(j / 3) ) % 2 == 0; };
+    case QRMaskPattern.PATTERN101 :
+      return function(i, j) { return (i * j) % 2 + (i * j) % 3 == 0; };
+    case QRMaskPattern.PATTERN110 :
+      return function(i, j) { return ( (i * j) % 2 + (i * j) % 3) % 2 == 0; };
+    case QRMaskPattern.PATTERN111 :
+      return function(i, j) { return ( (i * j) % 3 + (i + j) % 2) % 2 == 0; };
+
+    default :
+      throw 'bad maskPattern:' + maskPattern;
+    }
+  };
+
+  _this.getErrorCorrectPolynomial = function(errorCorrectLength) {
+    let a = qrPolynomial([1], 0);
+    for (let i = 0; i < errorCorrectLength; i += 1) {
+      a = a.multiply(qrPolynomial([1, QRMath.gexp(i)], 0) );
+    }
+    return a;
+  };
+
+  _this.getLengthInBits = function(mode, type) {
+
+    if (1 <= type && type < 10) {
+
+      // 1 - 9
+
+      switch(mode) {
+      case QRMode.MODE_NUMBER    : return 10;
+      case QRMode.MODE_ALPHA_NUM : return 9;
+      case QRMode.MODE_8BIT_BYTE : return 8;
+      case QRMode.MODE_KANJI     : return 8;
+      default :
+        throw 'mode:' + mode;
+      }
+
+    } else if (type < 27) {
+
+      // 10 - 26
+
+      switch(mode) {
+      case QRMode.MODE_NUMBER    : return 12;
+      case QRMode.MODE_ALPHA_NUM : return 11;
+      case QRMode.MODE_8BIT_BYTE : return 16;
+      case QRMode.MODE_KANJI     : return 10;
+      default :
+        throw 'mode:' + mode;
+      }
+
+    } else if (type < 41) {
+
+      // 27 - 40
+
+      switch(mode) {
+      case QRMode.MODE_NUMBER    : return 14;
+      case QRMode.MODE_ALPHA_NUM : return 13;
+      case QRMode.MODE_8BIT_BYTE : return 16;
+      case QRMode.MODE_KANJI     : return 12;
+      default :
+        throw 'mode:' + mode;
+      }
+
+    } else {
+      throw 'type:' + type;
+    }
+  };
+
+  _this.getLostPoint = function(qrcode) {
+
+    const moduleCount = qrcode.getModuleCount();
+
+    let lostPoint = 0;
+
+    // LEVEL1
+
+    for (let row = 0; row < moduleCount; row += 1) {
+      for (let col = 0; col < moduleCount; col += 1) {
+
+        let sameCount = 0;
+        const dark = qrcode.isDark(row, col);
+
+        for (let r = -1; r <= 1; r += 1) {
+
+          if (row + r < 0 || moduleCount <= row + r) {
+            continue;
+          }
+
+          for (let c = -1; c <= 1; c += 1) {
+
+            if (col + c < 0 || moduleCount <= col + c) {
+              continue;
+            }
+
+            if (r == 0 && c == 0) {
+              continue;
+            }
+
+            if (dark == qrcode.isDark(row + r, col + c) ) {
+              sameCount += 1;
+            }
+          }
+        }
+
+        if (sameCount > 5) {
+          lostPoint += (3 + sameCount - 5);
+        }
+      }
+    };
+
+    // LEVEL2
+
+    for (let row = 0; row < moduleCount - 1; row += 1) {
+      for (let col = 0; col < moduleCount - 1; col += 1) {
+        let count = 0;
+        if (qrcode.isDark(row, col) ) count += 1;
+        if (qrcode.isDark(row + 1, col) ) count += 1;
+        if (qrcode.isDark(row, col + 1) ) count += 1;
+        if (qrcode.isDark(row + 1, col + 1) ) count += 1;
+        if (count == 0 || count == 4) {
+          lostPoint += 3;
+        }
+      }
+    }
+
+    // LEVEL3
+
+    for (let row = 0; row < moduleCount; row += 1) {
+      for (let col = 0; col < moduleCount - 6; col += 1) {
+        if (qrcode.isDark(row, col)
+            && !qrcode.isDark(row, col + 1)
+            &&  qrcode.isDark(row, col + 2)
+            &&  qrcode.isDark(row, col + 3)
+            &&  qrcode.isDark(row, col + 4)
+            && !qrcode.isDark(row, col + 5)
+            &&  qrcode.isDark(row, col + 6) ) {
+          lostPoint += 40;
+        }
+      }
+    }
+
+    for (let col = 0; col < moduleCount; col += 1) {
+      for (let row = 0; row < moduleCount - 6; row += 1) {
+        if (qrcode.isDark(row, col)
+            && !qrcode.isDark(row + 1, col)
+            &&  qrcode.isDark(row + 2, col)
+            &&  qrcode.isDark(row + 3, col)
+            &&  qrcode.isDark(row + 4, col)
+            && !qrcode.isDark(row + 5, col)
+            &&  qrcode.isDark(row + 6, col) ) {
+          lostPoint += 40;
+        }
+      }
+    }
+
+    // LEVEL4
+
+    let darkCount = 0;
+
+    for (let col = 0; col < moduleCount; col += 1) {
+      for (let row = 0; row < moduleCount; row += 1) {
+        if (qrcode.isDark(row, col) ) {
+          darkCount += 1;
+        }
+      }
+    }
+
+    const ratio = Math.abs(100 * darkCount / moduleCount / moduleCount - 50) / 5;
+    lostPoint += ratio * 10;
+
+    return lostPoint;
+  };
+
+  return _this;
+}();
+
+//---------------------------------------------------------------------
+// QRMath
+//---------------------------------------------------------------------
+
+const QRMath = function() {
+
+  const EXP_TABLE = new Array(256);
+  const LOG_TABLE = new Array(256);
+
+  // initialize tables
+  for (let i = 0; i < 8; i += 1) {
+    EXP_TABLE[i] = 1 << i;
+  }
+  for (let i = 8; i < 256; i += 1) {
+    EXP_TABLE[i] = EXP_TABLE[i - 4]
+      ^ EXP_TABLE[i - 5]
+      ^ EXP_TABLE[i - 6]
+      ^ EXP_TABLE[i - 8];
+  }
+  for (let i = 0; i < 255; i += 1) {
+    LOG_TABLE[EXP_TABLE[i] ] = i;
+  }
+
+  const _this = {};
+
+  _this.glog = function(n) {
+
+    if (n < 1) {
+      throw 'glog(' + n + ')';
+    }
+
+    return LOG_TABLE[n];
+  };
+
+  _this.gexp = function(n) {
+
+    while (n < 0) {
+      n += 255;
+    }
+
+    while (n >= 256) {
+      n -= 255;
+    }
+
+    return EXP_TABLE[n];
+  };
+
+  return _this;
+}();
+
+//---------------------------------------------------------------------
+// qrPolynomial
+//---------------------------------------------------------------------
+
+const qrPolynomial = function(num, shift) {
+
+  if (typeof num.length == 'undefined') {
+    throw num.length + '/' + shift;
+  }
+
+  const _num = function() {
+    let offset = 0;
+    while (offset < num.length && num[offset] == 0) {
+      offset += 1;
+    }
+    const _num = new Array(num.length - offset + shift);
+    for (let i = 0; i < num.length - offset; i += 1) {
+      _num[i] = num[i + offset];
+    }
+    return _num;
+  }();
+
+  const _this = {};
+
+  _this.getAt = function(index) {
+    return _num[index];
+  };
+
+  _this.getLength = function() {
+    return _num.length;
+  };
+
+  _this.multiply = function(e) {
+
+    const num = new Array(_this.getLength() + e.getLength() - 1);
+
+    for (let i = 0; i < _this.getLength(); i += 1) {
+      for (let j = 0; j < e.getLength(); j += 1) {
+        num[i + j] ^= QRMath.gexp(QRMath.glog(_this.getAt(i) ) + QRMath.glog(e.getAt(j) ) );
+      }
+    }
+
+    return qrPolynomial(num, 0);
+  };
+
+  _this.mod = function(e) {
+
+    if (_this.getLength() - e.getLength() < 0) {
+      return _this;
+    }
+
+    const ratio = QRMath.glog(_this.getAt(0) ) - QRMath.glog(e.getAt(0) );
+
+    const num = new Array(_this.getLength() );
+    for (let i = 0; i < _this.getLength(); i += 1) {
+      num[i] = _this.getAt(i);
+    }
+
+    for (let i = 0; i < e.getLength(); i += 1) {
+      num[i] ^= QRMath.gexp(QRMath.glog(e.getAt(i) ) + ratio);
+    }
+
+    // recursive call
+    return qrPolynomial(num, 0).mod(e);
+  };
+
+  return _this;
+};
+
+//---------------------------------------------------------------------
+// QRRSBlock
+//---------------------------------------------------------------------
+
+const QRRSBlock = function() {
+
+  const RS_BLOCK_TABLE = [
+
+    // L
+    // M
+    // Q
+    // H
+
+    // 1
+    [1, 26, 19],
+    [1, 26, 16],
+    [1, 26, 13],
+    [1, 26, 9],
+
+    // 2
+    [1, 44, 34],
+    [1, 44, 28],
+    [1, 44, 22],
+    [1, 44, 16],
+
+    // 3
+    [1, 70, 55],
+    [1, 70, 44],
+    [2, 35, 17],
+    [2, 35, 13],
+
+    // 4
+    [1, 100, 80],
+    [2, 50, 32],
+    [2, 50, 24],
+    [4, 25, 9],
+
+    // 5
+    [1, 134, 108],
+    [2, 67, 43],
+    [2, 33, 15, 2, 34, 16],
+    [2, 33, 11, 2, 34, 12],
+
+    // 6
+    [2, 86, 68],
+    [4, 43, 27],
+    [4, 43, 19],
+    [4, 43, 15],
+
+    // 7
+    [2, 98, 78],
+    [4, 49, 31],
+    [2, 32, 14, 4, 33, 15],
+    [4, 39, 13, 1, 40, 14],
+
+    // 8
+    [2, 121, 97],
+    [2, 60, 38, 2, 61, 39],
+    [4, 40, 18, 2, 41, 19],
+    [4, 40, 14, 2, 41, 15],
+
+    // 9
+    [2, 146, 116],
+    [3, 58, 36, 2, 59, 37],
+    [4, 36, 16, 4, 37, 17],
+    [4, 36, 12, 4, 37, 13],
+
+    // 10
+    [2, 86, 68, 2, 87, 69],
+    [4, 69, 43, 1, 70, 44],
+    [6, 43, 19, 2, 44, 20],
+    [6, 43, 15, 2, 44, 16],
+
+    // 11
+    [4, 101, 81],
+    [1, 80, 50, 4, 81, 51],
+    [4, 50, 22, 4, 51, 23],
+    [3, 36, 12, 8, 37, 13],
+
+    // 12
+    [2, 116, 92, 2, 117, 93],
+    [6, 58, 36, 2, 59, 37],
+    [4, 46, 20, 6, 47, 21],
+    [7, 42, 14, 4, 43, 15],
+
+    // 13
+    [4, 133, 107],
+    [8, 59, 37, 1, 60, 38],
+    [8, 44, 20, 4, 45, 21],
+    [12, 33, 11, 4, 34, 12],
+
+    // 14
+    [3, 145, 115, 1, 146, 116],
+    [4, 64, 40, 5, 65, 41],
+    [11, 36, 16, 5, 37, 17],
+    [11, 36, 12, 5, 37, 13],
+
+    // 15
+    [5, 109, 87, 1, 110, 88],
+    [5, 65, 41, 5, 66, 42],
+    [5, 54, 24, 7, 55, 25],
+    [11, 36, 12, 7, 37, 13],
+
+    // 16
+    [5, 122, 98, 1, 123, 99],
+    [7, 73, 45, 3, 74, 46],
+    [15, 43, 19, 2, 44, 20],
+    [3, 45, 15, 13, 46, 16],
+
+    // 17
+    [1, 135, 107, 5, 136, 108],
+    [10, 74, 46, 1, 75, 47],
+    [1, 50, 22, 15, 51, 23],
+    [2, 42, 14, 17, 43, 15],
+
+    // 18
+    [5, 150, 120, 1, 151, 121],
+    [9, 69, 43, 4, 70, 44],
+    [17, 50, 22, 1, 51, 23],
+    [2, 42, 14, 19, 43, 15],
+
+    // 19
+    [3, 141, 113, 4, 142, 114],
+    [3, 70, 44, 11, 71, 45],
+    [17, 47, 21, 4, 48, 22],
+    [9, 39, 13, 16, 40, 14],
+
+    // 20
+    [3, 135, 107, 5, 136, 108],
+    [3, 67, 41, 13, 68, 42],
+    [15, 54, 24, 5, 55, 25],
+    [15, 43, 15, 10, 44, 16],
+
+    // 21
+    [4, 144, 116, 4, 145, 117],
+    [17, 68, 42],
+    [17, 50, 22, 6, 51, 23],
+    [19, 46, 16, 6, 47, 17],
+
+    // 22
+    [2, 139, 111, 7, 140, 112],
+    [17, 74, 46],
+    [7, 54, 24, 16, 55, 25],
+    [34, 37, 13],
+
+    // 23
+    [4, 151, 121, 5, 152, 122],
+    [4, 75, 47, 14, 76, 48],
+    [11, 54, 24, 14, 55, 25],
+    [16, 45, 15, 14, 46, 16],
+
+    // 24
+    [6, 147, 117, 4, 148, 118],
+    [6, 73, 45, 14, 74, 46],
+    [11, 54, 24, 16, 55, 25],
+    [30, 46, 16, 2, 47, 17],
+
+    // 25
+    [8, 132, 106, 4, 133, 107],
+    [8, 75, 47, 13, 76, 48],
+    [7, 54, 24, 22, 55, 25],
+    [22, 45, 15, 13, 46, 16],
+
+    // 26
+    [10, 142, 114, 2, 143, 115],
+    [19, 74, 46, 4, 75, 47],
+    [28, 50, 22, 6, 51, 23],
+    [33, 46, 16, 4, 47, 17],
+
+    // 27
+    [8, 152, 122, 4, 153, 123],
+    [22, 73, 45, 3, 74, 46],
+    [8, 53, 23, 26, 54, 24],
+    [12, 45, 15, 28, 46, 16],
+
+    // 28
+    [3, 147, 117, 10, 148, 118],
+    [3, 73, 45, 23, 74, 46],
+    [4, 54, 24, 31, 55, 25],
+    [11, 45, 15, 31, 46, 16],
+
+    // 29
+    [7, 146, 116, 7, 147, 117],
+    [21, 73, 45, 7, 74, 46],
+    [1, 53, 23, 37, 54, 24],
+    [19, 45, 15, 26, 46, 16],
+
+    // 30
+    [5, 145, 115, 10, 146, 116],
+    [19, 75, 47, 10, 76, 48],
+    [15, 54, 24, 25, 55, 25],
+    [23, 45, 15, 25, 46, 16],
+
+    // 31
+    [13, 145, 115, 3, 146, 116],
+    [2, 74, 46, 29, 75, 47],
+    [42, 54, 24, 1, 55, 25],
+    [23, 45, 15, 28, 46, 16],
+
+    // 32
+    [17, 145, 115],
+    [10, 74, 46, 23, 75, 47],
+    [10, 54, 24, 35, 55, 25],
+    [19, 45, 15, 35, 46, 16],
+
+    // 33
+    [17, 145, 115, 1, 146, 116],
+    [14, 74, 46, 21, 75, 47],
+    [29, 54, 24, 19, 55, 25],
+    [11, 45, 15, 46, 46, 16],
+
+    // 34
+    [13, 145, 115, 6, 146, 116],
+    [14, 74, 46, 23, 75, 47],
+    [44, 54, 24, 7, 55, 25],
+    [59, 46, 16, 1, 47, 17],
+
+    // 35
+    [12, 151, 121, 7, 152, 122],
+    [12, 75, 47, 26, 76, 48],
+    [39, 54, 24, 14, 55, 25],
+    [22, 45, 15, 41, 46, 16],
+
+    // 36
+    [6, 151, 121, 14, 152, 122],
+    [6, 75, 47, 34, 76, 48],
+    [46, 54, 24, 10, 55, 25],
+    [2, 45, 15, 64, 46, 16],
+
+    // 37
+    [17, 152, 122, 4, 153, 123],
+    [29, 74, 46, 14, 75, 47],
+    [49, 54, 24, 10, 55, 25],
+    [24, 45, 15, 46, 46, 16],
+
+    // 38
+    [4, 152, 122, 18, 153, 123],
+    [13, 74, 46, 32, 75, 47],
+    [48, 54, 24, 14, 55, 25],
+    [42, 45, 15, 32, 46, 16],
+
+    // 39
+    [20, 147, 117, 4, 148, 118],
+    [40, 75, 47, 7, 76, 48],
+    [43, 54, 24, 22, 55, 25],
+    [10, 45, 15, 67, 46, 16],
+
+    // 40
+    [19, 148, 118, 6, 149, 119],
+    [18, 75, 47, 31, 76, 48],
+    [34, 54, 24, 34, 55, 25],
+    [20, 45, 15, 61, 46, 16]
+  ];
+
+  const qrRSBlock = function(totalCount, dataCount) {
+    const _this = {};
+    _this.totalCount = totalCount;
+    _this.dataCount = dataCount;
+    return _this;
+  };
+
+  const _this = {};
+
+  const getRsBlockTable = function(typeNumber, errorCorrectionLevel) {
+
+    switch(errorCorrectionLevel) {
+    case QRErrorCorrectionLevel.L :
+      return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 0];
+    case QRErrorCorrectionLevel.M :
+      return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 1];
+    case QRErrorCorrectionLevel.Q :
+      return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 2];
+    case QRErrorCorrectionLevel.H :
+      return RS_BLOCK_TABLE[(typeNumber - 1) * 4 + 3];
+    default :
+      return undefined;
+    }
+  };
+
+  _this.getRSBlocks = function(typeNumber, errorCorrectionLevel) {
+
+    const rsBlock = getRsBlockTable(typeNumber, errorCorrectionLevel);
+
+    if (typeof rsBlock == 'undefined') {
+      throw 'bad rs block @ typeNumber:' + typeNumber +
+          '/errorCorrectionLevel:' + errorCorrectionLevel;
+    }
+
+    const length = rsBlock.length / 3;
+
+    const list = [];
+
+    for (let i = 0; i < length; i += 1) {
+
+      const count = rsBlock[i * 3 + 0];
+      const totalCount = rsBlock[i * 3 + 1];
+      const dataCount = rsBlock[i * 3 + 2];
+
+      for (let j = 0; j < count; j += 1) {
+        list.push(qrRSBlock(totalCount, dataCount) );
+      }
+    }
+
+    return list;
+  };
+
+  return _this;
+}();
+
+//---------------------------------------------------------------------
+// qrBitBuffer
+//---------------------------------------------------------------------
+
+const qrBitBuffer = function() {
+
+  const _buffer = [];
+  let _length = 0;
+
+  const _this = {};
+
+  _this.getBuffer = function() {
+    return _buffer;
+  };
+
+  _this.getAt = function(index) {
+    const bufIndex = Math.floor(index / 8);
+    return ( (_buffer[bufIndex] >>> (7 - index % 8) ) & 1) == 1;
+  };
+
+  _this.put = function(num, length) {
+    for (let i = 0; i < length; i += 1) {
+      _this.putBit( ( (num >>> (length - i - 1) ) & 1) == 1);
+    }
+  };
+
+  _this.getLengthInBits = function() {
+    return _length;
+  };
+
+  _this.putBit = function(bit) {
+
+    const bufIndex = Math.floor(_length / 8);
+    if (_buffer.length <= bufIndex) {
+      _buffer.push(0);
+    }
+
+    if (bit) {
+      _buffer[bufIndex] |= (0x80 >>> (_length % 8) );
+    }
+
+    _length += 1;
+  };
+
+  return _this;
+};
+
+//---------------------------------------------------------------------
+// qrNumber
+//---------------------------------------------------------------------
+
+const qrNumber = function(data) {
+
+  const _mode = QRMode.MODE_NUMBER;
+  const _data = data;
+
+  const _this = {};
+
+  _this.getMode = function() {
+    return _mode;
+  };
+
+  _this.getLength = function(buffer) {
+    return _data.length;
+  };
+
+  _this.write = function(buffer) {
+
+    const data = _data;
+
+    let i = 0;
+
+    while (i + 2 < data.length) {
+      buffer.put(strToNum(data.substring(i, i + 3) ), 10);
+      i += 3;
+    }
+
+    if (i < data.length) {
+      if (data.length - i == 1) {
+        buffer.put(strToNum(data.substring(i, i + 1) ), 4);
+      } else if (data.length - i == 2) {
+        buffer.put(strToNum(data.substring(i, i + 2) ), 7);
+      }
+    }
+  };
+
+  const strToNum = function(s) {
+    let num = 0;
+    for (let i = 0; i < s.length; i += 1) {
+      num = num * 10 + chatToNum(s.charAt(i) );
+    }
+    return num;
+  };
+
+  const chatToNum = function(c) {
+    if ('0' <= c && c <= '9') {
+      return c.charCodeAt(0) - '0'.charCodeAt(0);
+    }
+    throw 'illegal char :' + c;
+  };
+
+  return _this;
+};
+
+//---------------------------------------------------------------------
+// qrAlphaNum
+//---------------------------------------------------------------------
+
+const qrAlphaNum = function(data) {
+
+  const _mode = QRMode.MODE_ALPHA_NUM;
+  const _data = data;
+
+  const _this = {};
+
+  _this.getMode = function() {
+    return _mode;
+  };
+
+  _this.getLength = function(buffer) {
+    return _data.length;
+  };
+
+  _this.write = function(buffer) {
+
+    const s = _data;
+
+    let i = 0;
+
+    while (i + 1 < s.length) {
+      buffer.put(
+        getCode(s.charAt(i) ) * 45 +
+        getCode(s.charAt(i + 1) ), 11);
+      i += 2;
+    }
+
+    if (i < s.length) {
+      buffer.put(getCode(s.charAt(i) ), 6);
+    }
+  };
+
+  const getCode = function(c) {
+
+    if ('0' <= c && c <= '9') {
+      return c.charCodeAt(0) - '0'.charCodeAt(0);
+    } else if ('A' <= c && c <= 'Z') {
+      return c.charCodeAt(0) - 'A'.charCodeAt(0) + 10;
+    } else {
+      switch (c) {
+      case '\u0020' : return 36;
+      case '$' : return 37;
+      case '%' : return 38;
+      case '*' : return 39;
+      case '+' : return 40;
+      case '-' : return 41;
+      case '.' : return 42;
+      case '/' : return 43;
+      case ':' : return 44;
+      default :
+        throw 'illegal char :' + c;
+      }
+    }
+  };
+
+  return _this;
+};
+
+//---------------------------------------------------------------------
+// qr8BitByte
+//---------------------------------------------------------------------
+
+const qr8BitByte = function(data) {
+
+  const _mode = QRMode.MODE_8BIT_BYTE;
+  const _data = data;
+  const _bytes = qrcode.stringToBytes(data);
+
+  const _this = {};
+
+  _this.getMode = function() {
+    return _mode;
+  };
+
+  _this.getLength = function(buffer) {
+    return _bytes.length;
+  };
+
+  _this.write = function(buffer) {
+    for (let i = 0; i < _bytes.length; i += 1) {
+      buffer.put(_bytes[i], 8);
+    }
+  };
+
+  return _this;
+};
+
+//---------------------------------------------------------------------
+// qrKanji
+//---------------------------------------------------------------------
+
+const qrKanji = function(data) {
+
+  const _mode = QRMode.MODE_KANJI;
+  const _data = data;
+
+  const stringToBytes = qrcode.stringToBytes;
+  !function(c, code) {
+    // self test for sjis support.
+    const test = stringToBytes(c);
+    if (test.length != 2 || ( (test[0] << 8) | test[1]) != code) {
+      throw 'sjis not supported.';
+    }
+  }('\u53cb', 0x9746);
+
+  const _bytes = stringToBytes(data);
+
+  const _this = {};
+
+  _this.getMode = function() {
+    return _mode;
+  };
+
+  _this.getLength = function(buffer) {
+    return ~~(_bytes.length / 2);
+  };
+
+  _this.write = function(buffer) {
+
+    const data = _bytes;
+
+    let i = 0;
+
+    while (i + 1 < data.length) {
+
+      let c = ( (0xff & data[i]) << 8) | (0xff & data[i + 1]);
+
+      if (0x8140 <= c && c <= 0x9FFC) {
+        c -= 0x8140;
+      } else if (0xE040 <= c && c <= 0xEBBF) {
+        c -= 0xC140;
+      } else {
+        throw 'illegal char at ' + (i + 1) + '/' + c;
+      }
+
+      c = ( (c >>> 8) & 0xff) * 0xC0 + (c & 0xff);
+
+      buffer.put(c, 13);
+
+      i += 2;
+    }
+
+    if (i < data.length) {
+      throw 'illegal char at ' + (i + 1);
+    }
+  };
+
+  return _this;
+};
+
+//=====================================================================
+// GIF Support etc.
+//
+
+//---------------------------------------------------------------------
+// byteArrayOutputStream
+//---------------------------------------------------------------------
+
+const byteArrayOutputStream = function() {
+
+  const _bytes = [];
+
+  const _this = {};
+
+  _this.writeByte = function(b) {
+    _bytes.push(b & 0xff);
+  };
+
+  _this.writeShort = function(i) {
+    _this.writeByte(i);
+    _this.writeByte(i >>> 8);
+  };
+
+  _this.writeBytes = function(b, off, len) {
+    off = off || 0;
+    len = len || b.length;
+    for (let i = 0; i < len; i += 1) {
+      _this.writeByte(b[i + off]);
+    }
+  };
+
+  _this.writeString = function(s) {
+    for (let i = 0; i < s.length; i += 1) {
+      _this.writeByte(s.charCodeAt(i) );
+    }
+  };
+
+  _this.toByteArray = function() {
+    return _bytes;
+  };
+
+  _this.toString = function() {
+    let s = '';
+    s += '[';
+    for (let i = 0; i < _bytes.length; i += 1) {
+      if (i > 0) {
+        s += ',';
+      }
+      s += _bytes[i];
+    }
+    s += ']';
+    return s;
+  };
+
+  return _this;
+};
+
+//---------------------------------------------------------------------
+// base64EncodeOutputStream
+//---------------------------------------------------------------------
+
+const base64EncodeOutputStream = function() {
+
+  let _buffer = 0;
+  let _buflen = 0;
+  let _length = 0;
+  let _base64 = '';
+
+  const _this = {};
+
+  const writeEncoded = function(b) {
+    _base64 += String.fromCharCode(encode(b & 0x3f) );
+  };
+
+  const encode = function(n) {
+    if (n < 0) {
+      throw 'n:' + n;
+    } else if (n < 26) {
+      return 0x41 + n;
+    } else if (n < 52) {
+      return 0x61 + (n - 26);
+    } else if (n < 62) {
+      return 0x30 + (n - 52);
+    } else if (n == 62) {
+      return 0x2b;
+    } else if (n == 63) {
+      return 0x2f;
+    } else {
+      throw 'n:' + n;
+    }
+  };
+
+  _this.writeByte = function(n) {
+
+    _buffer = (_buffer << 8) | (n & 0xff);
+    _buflen += 8;
+    _length += 1;
+
+    while (_buflen >= 6) {
+      writeEncoded(_buffer >>> (_buflen - 6) );
+      _buflen -= 6;
+    }
+  };
+
+  _this.flush = function() {
+
+    if (_buflen > 0) {
+      writeEncoded(_buffer << (6 - _buflen) );
+      _buffer = 0;
+      _buflen = 0;
+    }
+
+    if (_length % 3 != 0) {
+      // padding
+      const padlen = 3 - _length % 3;
+      for (let i = 0; i < padlen; i += 1) {
+        _base64 += '=';
+      }
+    }
+  };
+
+  _this.toString = function() {
+    return _base64;
+  };
+
+  return _this;
+};
+
+//---------------------------------------------------------------------
+// base64DecodeInputStream
+//---------------------------------------------------------------------
+
+const base64DecodeInputStream = function(str) {
+
+  const _str = str;
+  let _pos = 0;
+  let _buffer = 0;
+  let _buflen = 0;
+
+  const _this = {};
+
+  _this.read = function() {
+
+    while (_buflen < 8) {
+
+      if (_pos >= _str.length) {
+        if (_buflen == 0) {
+          return -1;
+        }
+        throw 'unexpected end of file./' + _buflen;
+      }
+
+      const c = _str.charAt(_pos);
+      _pos += 1;
+
+      if (c == '=') {
+        _buflen = 0;
+        return -1;
+      } else if (c.match(/^\s$/) ) {
+        // ignore if whitespace.
+        continue;
+      }
+
+      _buffer = (_buffer << 6) | decode(c.charCodeAt(0) );
+      _buflen += 6;
+    }
+
+    const n = (_buffer >>> (_buflen - 8) ) & 0xff;
+    _buflen -= 8;
+    return n;
+  };
+
+  const decode = function(c) {
+    if (0x41 <= c && c <= 0x5a) {
+      return c - 0x41;
+    } else if (0x61 <= c && c <= 0x7a) {
+      return c - 0x61 + 26;
+    } else if (0x30 <= c && c <= 0x39) {
+      return c - 0x30 + 52;
+    } else if (c == 0x2b) {
+      return 62;
+    } else if (c == 0x2f) {
+      return 63;
+    } else {
+      throw 'c:' + c;
+    }
+  };
+
+  return _this;
+};
+
+//---------------------------------------------------------------------
+// gifImage (B/W)
+//---------------------------------------------------------------------
+
+const gifImage = function(width, height) {
+
+  const _width = width;
+  const _height = height;
+  const _data = new Array(width * height);
+
+  const _this = {};
+
+  _this.setPixel = function(x, y, pixel) {
+    _data[y * _width + x] = pixel;
+  };
+
+  _this.write = function(out) {
+
+    //---------------------------------
+    // GIF Signature
+
+    out.writeString('GIF87a');
+
+    //---------------------------------
+    // Screen Descriptor
+
+    out.writeShort(_width);
+    out.writeShort(_height);
+
+    out.writeByte(0x80); // 2bit
+    out.writeByte(0);
+    out.writeByte(0);
+
+    //---------------------------------
+    // Global Color Map
+
+    // black
+    out.writeByte(0x00);
+    out.writeByte(0x00);
+    out.writeByte(0x00);
+
+    // white
+    out.writeByte(0xff);
+    out.writeByte(0xff);
+    out.writeByte(0xff);
+
+    //---------------------------------
+    // Image Descriptor
+
+    out.writeString(',');
+    out.writeShort(0);
+    out.writeShort(0);
+    out.writeShort(_width);
+    out.writeShort(_height);
+    out.writeByte(0);
+
+    //---------------------------------
+    // Local Color Map
+
+    //---------------------------------
+    // Raster Data
+
+    const lzwMinCodeSize = 2;
+    const raster = getLZWRaster(lzwMinCodeSize);
+
+    out.writeByte(lzwMinCodeSize);
+
+    let offset = 0;
+
+    while (raster.length - offset > 255) {
+      out.writeByte(255);
+      out.writeBytes(raster, offset, 255);
+      offset += 255;
+    }
+
+    out.writeByte(raster.length - offset);
+    out.writeBytes(raster, offset, raster.length - offset);
+    out.writeByte(0x00);
+
+    //---------------------------------
+    // GIF Terminator
+    out.writeString(';');
+  };
+
+  const bitOutputStream = function(out) {
+
+    const _out = out;
+    let _bitLength = 0;
+    let _bitBuffer = 0;
+
+    const _this = {};
+
+    _this.write = function(data, length) {
+
+      if ( (data >>> length) != 0) {
+        throw 'length over';
+      }
+
+      while (_bitLength + length >= 8) {
+        _out.writeByte(0xff & ( (data << _bitLength) | _bitBuffer) );
+        length -= (8 - _bitLength);
+        data >>>= (8 - _bitLength);
+        _bitBuffer = 0;
+        _bitLength = 0;
+      }
+
+      _bitBuffer = (data << _bitLength) | _bitBuffer;
+      _bitLength = _bitLength + length;
+    };
+
+    _this.flush = function() {
+      if (_bitLength > 0) {
+        _out.writeByte(_bitBuffer);
+      }
+    };
+
+    return _this;
+  };
+
+  const getLZWRaster = function(lzwMinCodeSize) {
+
+    const clearCode = 1 << lzwMinCodeSize;
+    const endCode = (1 << lzwMinCodeSize) + 1;
+    let bitLength = lzwMinCodeSize + 1;
+
+    // Setup LZWTable
+    const table = lzwTable();
+
+    for (let i = 0; i < clearCode; i += 1) {
+      table.add(String.fromCharCode(i) );
+    }
+    table.add(String.fromCharCode(clearCode) );
+    table.add(String.fromCharCode(endCode) );
+
+    const byteOut = byteArrayOutputStream();
+    const bitOut = bitOutputStream(byteOut);
+
+    // clear code
+    bitOut.write(clearCode, bitLength);
+
+    let dataIndex = 0;
+
+    let s = String.fromCharCode(_data[dataIndex]);
+    dataIndex += 1;
+
+    while (dataIndex < _data.length) {
+
+      const c = String.fromCharCode(_data[dataIndex]);
+      dataIndex += 1;
+
+      if (table.contains(s + c) ) {
+
+        s = s + c;
+
+      } else {
+
+        bitOut.write(table.indexOf(s), bitLength);
+
+        if (table.size() < 0xfff) {
+
+          if (table.size() == (1 << bitLength) ) {
+            bitLength += 1;
+          }
+
+          table.add(s + c);
+        }
+
+        s = c;
+      }
+    }
+
+    bitOut.write(table.indexOf(s), bitLength);
+
+    // end code
+    bitOut.write(endCode, bitLength);
+
+    bitOut.flush();
+
+    return byteOut.toByteArray();
+  };
+
+  const lzwTable = function() {
+
+    const _map = {};
+    let _size = 0;
+
+    const _this = {};
+
+    _this.add = function(key) {
+      if (_this.contains(key) ) {
+        throw 'dup key:' + key;
+      }
+      _map[key] = _size;
+      _size += 1;
+    };
+
+    _this.size = function() {
+      return _size;
+    };
+
+    _this.indexOf = function(key) {
+      return _map[key];
+    };
+
+    _this.contains = function(key) {
+      return typeof _map[key] != 'undefined';
+    };
+
+    return _this;
+  };
+
+  return _this;
+};
+
+const createDataURL = function(width, height, getPixel) {
+  const gif = gifImage(width, height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      gif.setPixel(x, y, getPixel(x, y) );
+    }
+  }
+
+  const b = byteArrayOutputStream();
+  gif.write(b);
+
+  const base64 = base64EncodeOutputStream();
+  const bytes = b.toByteArray();
+  for (let i = 0; i < bytes.length; i += 1) {
+    base64.writeByte(bytes[i]);
+  }
+  base64.flush();
+
+  return 'data:image/gif;base64,' + base64;
+};
+
+
+
+const stringToBytes = qrcode.stringToBytes;
+
+return { qrcode, stringToBytes };
+})();
+const module31 = (() => {
+const { qrcode } = module32;
+
+
+function roomQrGeometry(url) {
+  // Room URLs are serialized as ASCII by URL. Keep each module readable at phone sizes.
+  if (typeof url !== 'string' || url.length > 512 || !/^https?:\/\/[\x21-\x7e]+$/.test(url)) return null;
+  try {
+    const qr = qrcode(0,'M');
+    qr.addData(url);
+    qr.make();
+    const modules = qr.getModuleCount();
+    const quiet = 4;
+    const runs = [];
+    for (let row = 0; row < modules; row++) {
+      let column = 0;
+      while (column < modules) {
+        if (!qr.isDark(row,column)) {
+          column++;
+          continue;
+        }
+        const start = column++;
+        while (column < modules && qr.isDark(row,column)) column++;
+        const width = column - start;
+        runs.push(`M${start + quiet} ${row + quiet}h${width}v1h-${width}z`);
+      }
+    }
+    return {size:modules + 2 * quiet,path:runs.join('')};
+  } catch {
+    return null;
+  }
+}
+
+function roomQrDetails(url) {
+  const geometry = roomQrGeometry(url);
+  if (!geometry) return '<p class="muted">สร้าง QR สำหรับลิงก์นี้ไม่ได้ ใช้ปุ่มคัดลอกลิงก์หรือแจกไฟล์ชุดฝึก JSON ได้</p>';
+  const {size,path} = geometry;
+  return `<details id="room-share-qr" class="lab-outline">
+    <summary>แสดง QR เข้าห้อง</summary>
+    <figure><svg id="room-join-qr" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="room-qr-title room-qr-description"
+      viewBox="0 0 ${size} ${size}" width="300" height="300" shape-rendering="crispEdges">
+      <title id="room-qr-title">คิวอาร์โค้ดเข้าห้องทดลอง</title>
+      <desc id="room-qr-description">ใช้กล้องมือถือสแกนเพื่อเปิดลิงก์เข้าห้องเดียวกับช่องด้านบน</desc>
+      <rect width="${size}" height="${size}" fill="#fff"/><path d="${path}" fill="#000"/>
+    </svg><figcaption>ให้ผู้เล่นสแกนด้วยกล้องมือถือ แล้วตรวจชุดฝึกก่อนเริ่ม</figcaption></figure>
+  </details>`;
+}
+
+return { roomQrGeometry, roomQrDetails };
+})();
+const module30 = (() => {
+const { itemOutcome, optionReport } = module18;
+const { CLOS } = module3;
+const { roomQrDetails } = module31;
+const { approvedRoomItems, makeRoomResult, positionsFor, readRoomToken, ROOM_MAX_ROUNDS, roomSample, roomUrl } = module8;
+const { hostedRoom, joinedRoom, roomShelf, roomTurn, stageRoomResults } = module7;
+const { matchingRoomPlan, roomDistribution, roomNextStep, roomReport } = module22;
+const { skillOptions } = module19;
+const { skillLabel } = module5;
+const { badge, button, cloChip, empty, esc, heading, icon, letter, pct, routeLink } = module17;
+
+
+
+
+
+
+
+
+
+
+const controls = actions => '<div class="actions">' + actions + '</div>';
+const roomsLink = (role,label = 'กลับห้องทดลอง') => routeLink(role,'rooms',label,'btn quiet');
+const goRoom = (role,book,label = 'เปิดห้อง') => routeLink(role,'rooms/' + book.roomId,label,'btn secondary','chevron');
+const codeLabel = book => `<span class="lab-code">${esc(book.roomId)}</span>`;
+const notice = '<p class="lab-notice">ห้องทดลองข้อมูลสมมติ แยกจาก S01–S10 ทุกคนสลับบทบาทได้ ผลเก็บในเบราว์เซอร์และไม่ส่งอัตโนมัติ ห้องนี้ไม่ใช้เก็บคะแนนจริงและไม่ได้ยืนยันตัวตนหรือความแท้ของผล</p>';
+const option = (value,label,selected) => `<option value="${esc(value)}"${value === selected ? ' selected' : ''}>${esc(label)}</option>`;
+const errorField = '<p class="form-error" data-error role="alert" tabindex="-1"></p>';
+
+function roomList(rooms,role) {
+  if (!rooms.length) return empty(role === 'faculty' ? 'ยังไม่มีห้องที่สร้างไว้' : 'ยังไม่มีห้องที่เข้าร่วม',
+    role === 'faculty' ? 'สร้างห้องจากข้อที่อนุมัติแล้ว หรือเลือกชุดตัวอย่างเพื่อเริ่มเร็ว' : 'เมื่อยืนยันชุดฝึกแล้ว ห้องและรอบที่ค้างจะแสดงที่นี่');
+  return `<ul class="lab-room-list">${[...rooms].reverse().map(room => `<li>
+    <div><strong>${esc(room.book.name)}</strong><p>${codeLabel(room.book)} · ${room.book.questions.length} ข้อ
+      ${role === 'faculty' ? ` · ผู้ส่งผล ${room.submissions.length} คน` : ''}</p></div>
+    ${goRoom(role,room.book,role === 'student' && roomTurn(room).kind !== 'complete' ? 'ทำต่อ' : 'เปิดห้อง')}</li>`).join('')}</ul>`;
+}
+
+function distribution(book) {
+  const {clos,skills} = roomDistribution(book);
+  return `<div class="lab-distribution">
+    <div><strong>ผลลัพธ์การเรียนรู้</strong><span>${clos.map(item => badge(item.name + ' · ' + item.count,'teal')).join('')}</span></div>
+    <div><strong>ระดับโจทย์</strong><span>${skills.map(item => badge(item.name + ' · ' + item.count,'violet')).join('')}</span></div></div>`;
+}
+
+function roomOutline(book) {
+  return `<details class="lab-outline"><summary>ดูรายการ ${book.questions.length} ข้อในชุด</summary>
+    <ol>${book.questions.map(item => `<li><strong>${esc(item.title)}</strong>
+      <small>${esc(item.questionId)} · ${esc(item.revisionId)} · ${esc(item.clo)} · ${esc(skillLabel(item.skillLevel))}</small></li>`).join('')}</ol></details>`;
+}
+
+function roomPickerRows(state,view) {
+  const query = view.search.trim().toLowerCase();
+  const items = approvedRoomItems(state).filter(item =>
+    (!view.clo || item.clo === view.clo) && (!view.skill || item.skillLevel === view.skill) &&
+    (!query || (item.questionId + ' ' + item.title).toLowerCase().includes(query)));
+  return items.length ? `<ul class="lab-bank-list">${items.map(item => `<li><label class="lab-pick">
+    <input type="checkbox" data-room-pick="${esc(item.questionId)}" value="${esc(item.revisionId)}"${view.selected.get(item.questionId) === item.revisionId ? ' checked' : ''}>
+    <span><strong>${esc(item.title)}</strong><small>${esc(item.questionId)} · ${esc(item.clo)} · ${esc(skillLabel(item.skillLevel))}</small></span></label></li>`).join('')}</ul>`
+    : '<p class="notice">ไม่พบข้อที่อนุมัติตามตัวกรองนี้ ลองเปลี่ยน CLO ระดับ หรือคำค้น</p>';
+}
+
+function createView(state,view) {
+  const sampleCount = roomSample(approvedRoomItems(state)).length;
+  return heading('สร้างห้องทดลอง','เลือกข้อสอบที่อนุมัติแล้ว 1–10 ข้อ หัวข้อและฉบับข้อสอบจะถูกเก็บตามชุดที่สร้าง',roomsLink('faculty')) +
+    `<section class="card lab-picker"><form data-form="room-create">
+    <label class="field">ชื่อห้องสมมติ<input id="room-name" name="room-name" maxlength="70" required value="${esc(view.name)}"></label>
+    <div class="lab-picker-toolbar">
+      <p id="room-selected-count" role="status" aria-live="polite">เลือกแล้ว ${view.selected.size}/10 ข้อ</p>
+      <div class="actions">${sampleCount ? button('เลือกชุดตัวอย่าง ' + sampleCount + ' ข้อ','room-sample','btn secondary','sparkle') : ''}
+      <button class="btn primary" id="room-create-submit" type="submit"${view.selected.size ? '' : ' disabled'}>สร้างห้อง</button></div>
+    </div>${errorField}</form>
+    <div class="lab-filters">
+      <label class="field">ผลลัพธ์การเรียนรู้<select id="room-filter-clo">${option('','ทุก CLO',view.clo)}
+        ${CLOS.map(clo => option(clo.id,clo.id + ' · ' + clo.name,view.clo)).join('')}</select></label>
+      <label class="field">ระดับโจทย์<select id="room-filter-skill">${skillOptions(view.skill,{empty:'ทุกระดับ',unclassified:true})}</select></label>
+      <label class="field">ค้นข้อสอบ<input id="room-filter-search" type="search" placeholder="ชื่อหรือรหัส เช่น Q31" value="${esc(view.search)}"></label></div>
+    <fieldset class="lab-plain"><legend class="sr-only">เลือกข้อสอบสำหรับห้องทดลอง</legend><div id="room-picker-list">${roomPickerRows(state,view)}</div></fieldset></section>`;
+}
+
+function metricsReport(report,group) {
+  const unit = group ? 'คู่ผู้เรียน–ข้อสอบ' : 'ข้อ';
+  const metric = row => `<dl class="lab-metrics">
+    <div><dt>คะแนนความเข้าใจ</dt><dd><strong>${pct(row.percent ?? row.mastery ?? null)}</strong>
+      <small>${row.assessed ? `ถูกล่าสุด ${row.correct}/${row.assessed} ${unit}` : 'ยังไม่มีคำตอบที่นับคะแนน'}</small></dd></div>
+    <div><dt>ความครอบคลุม</dt><dd><strong>${pct(row.available ? row.assessed / row.available * 100 : null,'—')}</strong>
+      <small>ประเมินแล้ว ${row.assessed}/${row.available} ${unit}</small></dd></div></dl>`;
+  const breakdown = (rows,label) => `<details class="lab-outline"${group ? '' : ' open'}><summary>${label}</summary><ul class="lab-breakdown">
+    ${rows.filter(row => row.available).map(row => `<li><strong>${esc(row.name)}</strong>${metric(row)}</li>`).join('')}</ul></details>`;
+  const {repeat} = report;
+  const delta = repeat.difference;
+  const change = repeat.percentagePoints === null
+    ? (delta > 0 ? `ถูกเพิ่ม ${delta} ${unit}` : delta < 0 ? `ถูกลด ${Math.abs(delta)} ${unit}` : 'จำนวนถูกเท่าเดิม')
+    : `${delta > 0 ? '+' : ''}${repeat.percentagePoints.toFixed(1)} จุดเปอร์เซ็นต์`;
+  const repeatHtml = repeat.count ? `<p>ถูกครั้งแรก ${repeat.firstCorrect}/${repeat.count} · ถูกล่าสุด ${repeat.latestCorrect}/${repeat.count} · ${change}</p>
+    ${repeat.count < 3 ? '<p class="muted">ข้อมูลจากข้อที่ลองเท่านั้น</p>' : ''}
+    <ul class="lab-repeat-groups">${repeat.groups.map(entry => `<li>${badge(entry.label,entry.tone)} ${entry.items.length} ${unit}
+      ${entry.items.length ? `<ul>${entry.items.map(item => `<li>${group ? esc(item.studentId) + ' · ' : ''}${esc(item.questionId)} · ${esc(item.clo)} · ${esc(skillLabel(item.skillLevel))}</li>`).join('')}</ul>` : ''}</li>`).join('')}</ul>`
+    : '<p>ยังไม่มีข้อมูลเปรียบเทียบ ลองส่งคำตอบข้อเดิมอีกครั้งในห้องนี้</p>';
+  return `${metric(report)}<p class="lab-counts">ยังไม่ตอบ ${report.unanswered} · ข้ามในครั้งล่าสุด ${report.skipped} · ยังไม่ได้ประเมิน ${report.unassessed} ${unit}</p>
+    ${breakdown(report.byClo,'แยกตาม CLO')}${breakdown(report.bySkill,'แยกตามระดับโจทย์')}
+    <details class="lab-outline"${group ? '' : ' open'}><summary>การเปลี่ยนแปลงจากการฝึกซ้ำ</summary>${repeatHtml}</details>`;
+}
+
+function roomPlanLink(plan) {
+  return routeLink('faculty','plan/' + encodeURIComponent(plan.id) + '/questions','เปิดแผนต้นทาง · ' + plan.topic,'btn quiet');
+}
+
+function hostReport(room,scope,state) {
+  const people = [...room.submissions].sort((a,b) => a.playerId.localeCompare(b.playerId));
+  const person = people.find(player => player.playerId === scope);
+  const group = !person;
+  const unit = group ? 'คน' : 'ข้อ';
+  const report = roomReport(room.book,person ? [person] : people);
+  const next = roomNextStep(state,room.book,report,people.length);
+  const tip = `<section class="room-next"><h3>ก้าวต่อไปสำหรับอาจารย์</h3>
+    ${next.item ? `<p><strong>${esc(next.item.revisionId)} · ${esc(next.item.title)}</strong></p>
+      <p>ยังไม่ถูกครั้งล่าสุด ${next.item.latestMissed} ${unit} · ข้ามครั้งล่าสุด ${next.item.skipped} ${unit} · ยังไม่ประเมิน ${next.item.unassessed} ${unit}</p>` : ''}
+    <p>${esc(next.message)}</p>
+    <div class="actions">${people.length ? button('ปรับกิจกรรมจากผลห้อง','room-activity','btn primary') : ''}
+    ${next.plan ? roomPlanLink(next.plan)
+      : next.item ? `<p class="muted">ข้อในห้องนี้ไม่มีแผนที่เชื่อมได้กับฉบับปัจจุบันในเครื่อง</p>${routeLink('faculty','plan/import','วางแผนกิจกรรมหรือดูตัวอย่าง','btn quiet')}` : ''}</div></section>`;
+  return `<p class="lab-scope"><strong>กำลังดู ${person ? esc(person.playerId) : 'ผลรวมของผู้ส่งผล'}</strong></p>
+    ${people.length ? metricsReport(report,group) : '<p>ยังไม่มีผู้ส่งผล นำเข้าไฟล์ผลจากผู้เล่นเพื่อดูข้อมูล</p>'}${tip}
+    ${report.priority.length ? `<details class="lab-outline" open><summary>ข้อที่ควรทบทวนและข้อที่ข้ามหรือยังไม่ประเมิน</summary>
+      <ol class="lab-priority">${report.priority.map(item => `<li><strong>${esc(item.questionId)} · ${esc(item.title)}</strong>
+      <small>${esc(item.clo)} · ${esc(skillLabel(item.skillLevel))} · ${item.assessed ? `ถูกล่าสุด ${item.correct}/${item.assessed} ${unit}` : 'ยังไม่ได้ประเมิน'}
+      · ยังไม่ตอบ ${item.unanswered} ${unit} · ข้ามในครั้งล่าสุด ${item.skipped} ${unit} · ยังไม่ประเมิน ${item.unassessed}/${item.available} ${unit}</small></li>`).join('')}</ol></details>` : ''}
+    ${people.length ? `<details class="lab-outline"><summary>ดูจำนวนที่เลือกแต่ละตัวเลือก</summary>
+      ${report.questions.map(item => {
+        const linked = matchingRoomPlan(state,room.book.questions[item.number - 1]);
+        return `<details class="item-card"><summary class="item-summary">
+          <span class="item-expand">${icon('chevron',17)}</span>
+          <strong>${esc(item.revisionId)} · ${esc(item.title)}</strong>${itemOutcome(item,!group)}</summary>
+          <div class="item-body">${optionReport(item.choices,item.choiceCounts,item.assessed,item.answer)}
+          ${linked ? roomPlanLink(linked) : ''}</div></details>`;
+      }).join('')}</details>` : ''}`;
+}
+
+function importRows(rows,after = false) {
+  return `<ul class="lab-import-rows">${rows.map(row => `<li><strong>${esc(row.label)}</strong>${row.playerId ? ' · ' + esc(row.playerId) : ''}
+    <span>${esc(after && row.status === 'new' ? 'เพิ่มผู้ส่งผลแล้ว' : after && row.status === 'extended' ? 'เพิ่มคำตอบต่อท้ายแล้ว' : row.message)}</span></li>`).join('')}</ul>`;
+}
+
+function hostView(room,view,href,state) {
+  const {book} = room;
+  const url = roomUrl(href,book);
+  const isFile = new URL(href).protocol === 'file:';
+  const pending = view.batch?.id === book.roomId ? stageRoomResults(room,view.batch.files) : null;
+  const receipt = view.receipt?.id === book.roomId ? view.receipt.rows : null;
+  return heading(book.name,`ห้องทดลอง ${book.roomId} · ${book.questions.length} ข้อ`,roomsLink('faculty')) + notice +
+    `<div class="lab-two"><section class="card">
+      <h2>แจกชุดฝึก</h2>${distribution(book)}${roomOutline(book)}
+      ${url ? `<label class="field">ลิงก์เข้าห้อง<input id="room-share-link" type="text" readonly value="${esc(url)}"></label>
+        ${button('คัดลอกลิงก์','room-copy-link','btn secondary')}${roomQrDetails(url)}
+        <p class="muted">ลิงก์ตรวจฉบับฐานและความตรงกันของเนื้อหา ผู้เล่นยืนยันก่อนเริ่ม</p>`
+        : `<p class="muted">${isFile ? 'เมื่อเปิดแบบออฟไลน์ ให้แลกชุดฝึกด้วยไฟล์ JSON'
+          : 'ห้องนี้ใช้ไฟล์ JSON เพื่อคงข้อสอบตามฉบับที่สร้าง ลิงก์ใช้ได้กับชุดที่ตรงกับข้อสอบฐานทุกข้อ'}</p>`}
+      <p>ไฟล์ชุดฝึกมีข้อสอบและเฉลยเพื่อให้ฝึกได้ออฟไลน์ ใช้เฉพาะข้อมูลสมมติ</p>
+      ${button('ดาวน์โหลดชุดฝึก JSON','room-package','btn primary','download',book.roomId)}
+    </section><section class="card"><h2>รับผลจากผู้เล่น</h2>
+      <p><strong>จำนวนผู้ส่งผล ${room.submissions.length} คน</strong> · นับเฉพาะไฟล์ผลที่นำเข้าห้องนี้แล้ว</p>
+      <label class="field">เลือกไฟล์ผล JSON จากผู้เล่น <small>ตรวจตัวอย่างก่อนยืนยัน เลือกครั้งละไม่เกิน 20 ไฟล์</small>
+        <input id="room-result-files" type="file" accept=".json,application/json" multiple></label>
+      <details class="lab-outline"><summary>หรือวางข้อความผล</summary>
+        <form data-form="room-open-result">
+          <label class="field">ข้อความผล JSON<textarea id="room-pasted-result" name="result" rows="4" maxlength="4096" required></textarea></label>
+          ${errorField}<button type="submit" class="btn secondary">ตรวจข้อความผล</button>
+        </form>
+      </details>
+      <p id="room-io-status" role="status">${esc(view.status)}</p>
+      ${pending ? `<section class="lab-import-preview" aria-labelledby="room-preview-heading"><h3 id="room-preview-heading" tabindex="-1">ตรวจไฟล์ผลก่อนนำเข้า</h3>
+        ${importRows(pending.rows)}${pending.changed ? button('ยืนยันนำเข้าผล','room-confirm-results','btn primary','',book.roomId) : ''}</section>` : ''}
+      ${receipt ? `<section class="lab-import-preview"><h3>ผลการนำเข้า</h3>${importRows(receipt,true)}</section>` : ''}
+    </section></div>
+    <section class="card lab-results"><div class="card-head"><div><h2>ผลห้องทดลอง</h2><p>ใช้เฉลยในชุดของอาจารย์คำนวณจากคำตอบที่ได้รับ</p></div>
+      ${room.submissions.length ? controls(button('ส่งออก CSV ทั้งห้อง','room-csv','btn secondary','download',book.roomId) +
+        button('พิมพ์ / บันทึก PDF','room-print','btn secondary')) : ''}</div>
+      ${room.submissions.length ? `<label class="field lab-scope-select">เลือกผลที่ต้องการดู<select id="room-scope">
+        ${option('group','รวมผู้ส่งผล',view.scope)}${[...room.submissions].sort((a,b) => a.playerId.localeCompare(b.playerId)).map(person =>
+          option(person.playerId,person.playerId,view.scope)).join('')}</select></label>` : ''}
+      <p id="room-scope-status" class="sr-only" role="status"></p>
+      <div id="room-host-report">${hostReport(room,view.scope,state)}</div></section>`;
+}
+
+function studentLibrary(state,view) {
+  return heading('เข้าห้องทดลอง','เปิดลิงก์จากอาจารย์หรือเลือกไฟล์ชุดฝึกจากเครื่อง',routeLink('student','dashboard','กลับหน้าแรก','btn quiet')) +
+    notice + `<div class="lab-two"><section class="card">
+      <h2>เปิดชุดฝึก</h2><label class="field">ไฟล์ชุดฝึก JSON<input id="room-package-file" type="file" accept=".json,application/json"></label>
+      <p id="room-io-status" role="status">${esc(view.status)}</p>
+      <form data-form="room-open-link"><label class="field">หรือนำลิงก์ห้องทดลองมาวาง<input name="link" id="room-join-link" type="text" maxlength="1200"></label>
+      ${errorField}<button type="submit" class="btn secondary">ตรวจลิงก์</button></form>
+    </section><section class="card"><h2>ห้องของฉัน</h2>${roomList(roomShelf(state).joined,'student')}</section></div>`;
+}
+
+function joinPreview(state,book) {
+  const saved = joinedRoom(state,book.roomId);
+  const other = saved ?? hostedRoom(state,book.roomId);
+  const conflict = other && other.book.checksum !== book.checksum;
+  return `<div class="lab-compact">${heading('ตรวจชุดก่อนเข้าห้อง')}</div>
+    <section class="card lab-join"><h2>${esc(saved?.book.name ?? book.name)}</h2>
+      <p>${codeLabel(book)} · ${book.questions.length} ข้อ</p>
+      <p class="muted">ใช้ข้อมูลสมมติและสลับบทบาทได้ ระบบสุ่มรหัสให้โดยไม่ต้องกรอกชื่อ ผลอยู่ในเบราว์เซอร์และไม่ส่งอัตโนมัติ ใช้ฝึกเท่านั้น ไม่นำไปใช้สอบจริง</p>
+      ${conflict ? '<p class="notice warning">รหัสห้องนี้ตรงกับห้องเดิม แต่ชุดฝึกคนละฉบับ ข้อมูลเดิมยังอยู่</p>'
+        : saved ? goRoom('student',book,'เปิดห้องเดิม')
+          : button('เริ่มฝึก ' + book.questions.length + ' ข้อ','room-join','btn primary','arrow',book.roomId)}
+      ${!saved && !conflict ? '<p class="muted">ยังไม่ประเมิน · ความครอบคลุม 0.0% · ยังไม่มีประวัติในห้องนี้</p>' : ''}
+      <details class="lab-outline"><summary>ดู CLO และระดับโจทย์</summary>${distribution(book)}</details>
+      ${roomOutline(book)}${roomsLink('student')}</section>`;
+}
+
+function answers(book,turn) {
+  const item = book.questions[turn.position];
+  const percent = turn.answered / turn.positions.length * 100;
+  const submitted = turn.kind === 'feedback';
+  const correct = submitted && item.answer === turn.event.choice;
+  return `<section class="card lab-question" aria-labelledby="room-question-heading"${submitted ? ' data-answer-review' : ''}>
+    <div class="question-meta">${cloChip(item.clo)} ${badge(skillLabel(item.skillLevel),'violet')} <span>${esc(item.questionId)}</span></div>
+    <p class="muted">รอบที่ ${turn.roundNumber} · ข้อที่ ${turn.answered + (submitted ? 0 : 1)} จาก ${turn.positions.length}</p>
+    <progress aria-label="ความคืบหน้ารอบฝึก" value="${percent}" max="100"></progress>
+    <h2 id="room-question-heading" tabindex="-1">${esc(item.title)}</h2><p class="question-stem">${esc(item.stem)}</p>
+    ${submitted ? `<div class="feedback ${correct ? 'teal' : 'amber'}" id="room-feedback" data-feedback tabindex="-1">
+      <h3>${correct ? 'ตอบถูกแล้ว' : 'ลองดูเหตุผลของข้อนี้'}</h3>
+      <p>คำตอบที่เลือก ${letter(turn.event.choice)} · ${esc(item.choices[turn.event.choice])}</p>
+      <p><strong>เฉลย ${letter(item.answer)}</strong> · ${esc(item.choices[item.answer])}</p><p>${esc(item.rationale)}</p></div>
+      ${button(turn.answered === turn.positions.length ? 'ดูผลรอบนี้' : 'ไปข้อถัดไป','room-continue','btn primary','arrow',turn.token)}`
+    : `<form data-form="room-answer" data-id="${esc(turn.token)}"><fieldset class="choice-list"><legend>เลือกคำตอบหนึ่งข้อ</legend>
+      ${item.choices.map((choice,i) => `<label class="choice"><input type="radio" name="choice" value="${i}" required>
+        <span class="letter">${letter(i)}</span><span>${esc(choice)}</span></label>`).join('')}</fieldset>${errorField}
+      ${controls('<button type="submit" class="btn primary">ส่งคำตอบ</button>' +
+        button('ข้ามข้อนี้','room-skip','btn secondary','',turn.token))}</form>`}</section>`;
+}
+
+function playerSummary(book,player) {
+  const result = roomReport(book,[player]);
+  const last = player.rounds.at(-1);
+  const answered = last?.answers.filter(item => item.choice !== null) ?? [];
+  const correct = answered.filter(item => item.choice === book.questions[item.position].answer).length;
+  const canRepeat = player.rounds.length < ROOM_MAX_ROUNDS;
+  const review = last && positionsFor(book,player.rounds,'review').length > 0;
+  const exported = last ? JSON.stringify(makeRoomResult(book,player)) : '';
+  return `<section class="card lab-results"><h2>${last ? 'ผลการฝึกในห้องนี้' : 'พร้อมเริ่มฝึก'}</h2>
+    ${last ? `<p>รอบล่าสุด ${answered.length ? `ตอบถูก ${correct}/${answered.length} ข้อ` : 'ยังไม่มีคำตอบสำหรับประเมินผล'} · ข้าม ${last.answers.length - answered.length} ข้อ</p>` : ''}
+    ${exported ? `<div class="lab-send"><p>บันทึกไฟล์แล้วส่งให้อาจารย์ด้วยตนเอง ระบบยังไม่ได้ส่งผลให้ใคร</p>
+      ${button('บันทึกไฟล์ผล','room-save-result','btn primary','download',book.roomId)}</div>` : ''}
+    ${controls(canRepeat ? button(last ? 'ฝึกซ้ำทั้งชุด' : 'เริ่มฝึก','room-start-round','btn secondary','arrow',String(player.rounds.length)) +
+      (review ? button('ฝึกเฉพาะข้อพลาดหรือข้าม','room-review-round','btn quiet','',String(player.rounds.length)) : '')
+      : '<p>ครบ 20 รอบแล้ว ยังบันทึกไฟล์ผลได้</p>')}
+    ${metricsReport(result,false)}
+    ${last ? `<details class="lab-outline"><summary>ประวัติ ${player.rounds.length} รอบ</summary>
+      <ol>${player.rounds.map((round,i) => `<li><strong>รอบที่ ${i + 1}</strong><ul>${round.answers.map(event => {
+        const item = book.questions[event.position];
+        return `<li>${esc(item.questionId)} · ${esc(item.clo)} · ${esc(skillLabel(item.skillLevel))} ·
+          ${event.choice === null ? 'ข้าม' : event.choice === item.answer ? 'ถูก' : 'ลองทบทวน'}</li>`;
+      }).join('')}</ul></li>`).join('')}</ol></details>` : '<p>ประวัติว่าง เมื่อเริ่มส่งคำตอบจะแสดงผลของห้องที่นี่</p>'}
+
+    ${exported && exported.length <= 4096 ? `<details class="lab-outline"><summary>คัดลอกข้อความผล</summary>
+      <label class="field">ข้อความผล JSON<textarea id="room-result-text" rows="4" readonly>${esc(exported)}</textarea></label>
+      ${button('คัดลอกข้อความผล','room-copy-result','btn secondary')}</details>` : ''}
+  </section>`;
+}
+
+function playerView(room) {
+  const {book,player} = room;
+  const turn = roomTurn(room);
+  return `<header class="lab-compact"><h1>${esc(book.name)}</h1><p>ห้องทดลอง · ผลไม่ถูกส่งอัตโนมัติ</p></header>` +
+    (turn.kind === 'intro' || turn.kind === 'complete' ? playerSummary(book,player) : answers(book,turn)) +
+    `<details class="lab-outline"><summary>ข้อมูลห้องและรหัสผู้เล่น</summary>
+      <p>ห้อง ${codeLabel(book)} · รหัสผู้เล่น <span class="lab-code">${esc(player.playerId)}</span></p>${notice}</details>` + roomsLink('student');
+}
+
+function roomView(state,role,path,view,href) {
+  if (role === 'faculty') {
+    if (path === 'new') return createView(state,view);
+    const room = hostedRoom(state,path);
+    if (room) return hostView(room,view,href,state);
+    if (path) return heading('ไม่พบห้องที่สร้างไว้','เปิดจากเบราว์เซอร์ที่สร้างห้อง',roomsLink(role));
+    return heading('ห้องทดลอง','สร้างชุดฝึกและรับไฟล์ผลที่ผู้เล่นส่งกลับ',routeLink('faculty','rooms/new','สร้างห้อง','btn primary','plus')) +
+      notice + `<section class="card"><h2>ห้องที่สร้างไว้</h2>${roomList(roomShelf(state).hosted,role)}</section>`;
+  }
+  if (path === 'preview' || path.startsWith('join/')) {
+    try {
+      const book = path === 'preview' ? view.preview : readRoomToken(path.slice(5));
+      if (book) return joinPreview(state,book);
+    } catch (error) {
+      return heading('เปิดลิงก์ห้องไม่ได้',error.message,roomsLink(role));
+    }
+    return heading('ยังไม่ได้เลือกชุดฝึก','เลือกไฟล์ JSON จากอาจารย์อีกครั้ง',roomsLink(role));
+  }
+  const room = joinedRoom(state,path);
+  if (room) return playerView(room);
+  if (path) return heading('ไม่พบห้องที่เข้าร่วม','เปิดลิงก์หรือไฟล์ชุดฝึกอีกครั้งก่อนเริ่ม',roomsLink(role));
+  return studentLibrary(state,view);
+}
+
+return { roomPickerRows, hostReport, roomView };
+})();
+const module28 = (() => {
+const { roomPrint } = module21;
+const { approvedRoomItems, makeRoomResult, readRoomJson, readRoomPackage, readRoomToken, RESULT_FILE_LIMIT, ROOM_DEFAULT_NAME, ROOM_FILE_LIMIT, ROOM_MAX_BATCH, ROOM_MAX_QUESTIONS, roomSample, roomUrl } = module8;
+const { answerInRoom, checkRoomSpace, continueRoom, createHosted, hostedRoom, importRoomResults, joinRoom, joinedRoom, roomTurn, startRoomRound } = module7;
+const { roomCsv } = module22;
+const { createRoomActivity } = module29;
+const { hostReport, roomPickerRows, roomView } = module30;
+
+
+
+
+
+
+
+const forms = new Set(['room-create','room-open-link','room-open-result','room-answer']);
+const actions = new Set([
+  'room-sample','room-package','room-copy-link','room-copy-result','room-join','room-start-round',
+  'room-review-round','room-skip','room-continue','room-save-result','room-confirm-results','room-csv','room-print','room-activity'
+]);
+
+function createRoomWorkspace(api) {
+  const defaults = () => ({
+    name:ROOM_DEFAULT_NAME,clo:'',skill:'',search:'',selected:new Map(),scope:'group',
+    status:'',preview:null,batch:null,receipt:null
+  });
+  const view = defaults();
+  let fileRequest = 0;
+  const currentKey = () => api.route().role + '/' + api.route().id;
+
+  function cancelRead() {
+    fileRequest++;
+    Object.assign(view,{status:'',scope:'group',batch:null,receipt:null});
+  }
+
+  function reset() {
+    cancelRead();
+    Object.assign(view,defaults());
+  }
+
+  function render(state,role,path) {
+    return roomView(state,role,path,view,api.href());
+  }
+
+  function status(text) {
+    view.status = text;
+    const field = document.querySelector('#room-io-status');
+    if (field) field.textContent = text;
+  }
+
+  function selectedSummary() {
+    const count = document.querySelector('#room-selected-count');
+    if (count) count.textContent = `เลือกแล้ว ${view.selected.size}/10 ข้อ`;
+    const submit = document.querySelector('#room-create-submit');
+    if (submit) submit.disabled = !view.selected.size;
+  }
+
+  function picker() {
+    const area = document.querySelector('#room-picker-list');
+    if (area) area.innerHTML = roomPickerRows(api.state(),view);
+    selectedSummary();
+  }
+
+  function input(target) {
+    if (target.id === 'room-name') view.name = target.value;
+    if (target.id === 'room-filter-search') {
+      view.search = target.value;
+      picker();
+    }
+  }
+
+  function showBatch(id,files) {
+    view.batch = {id,files};
+    view.receipt = null;
+    view.status = 'ตรวจตัวอย่างก่อนยืนยัน';
+    api.render();
+    document.querySelector('#room-preview-heading')?.focus();
+  }
+
+  async function change(target) {
+    if (target.id === 'room-filter-clo' || target.id === 'room-filter-skill') {
+      view[target.id === 'room-filter-clo' ? 'clo' : 'skill'] = target.value;
+      picker();
+    }
+    const questionId = target.dataset?.roomPick;
+    if (questionId) {
+      if (!target.checked) view.selected.delete(questionId);
+      else if (view.selected.size >= ROOM_MAX_QUESTIONS && !view.selected.has(questionId)) {
+        target.checked = false;
+        api.notify('เลือกได้ไม่เกิน 10 ข้อ',true);
+      } else view.selected.set(questionId,target.value);
+      selectedSummary();
+    }
+    if (target.id === 'room-scope') {
+      view.scope = target.value;
+      const room = hostedRoom(api.state(),api.route().id);
+      const report = document.querySelector('#room-host-report');
+      if (room && report) {
+        report.innerHTML = hostReport(room,view.scope,api.state());
+        const notice = document.querySelector('#room-scope-status');
+        if (notice) notice.textContent = view.scope === 'group' ? 'แสดงผลรวมของผู้ส่งผลแล้ว' : 'แสดงผลของ ' + view.scope + ' แล้ว';
+      }
+    }
+    if (!['room-package-file','room-result-files'].includes(target.id)) return;
+    const files = [...(target.files ?? [])];
+    target.value = '';
+    if (!files.length) return;
+    const pending = ++fileRequest;
+    const origin = currentKey();
+    const stale = () => pending !== fileRequest || origin !== currentKey();
+    status('กำลังอ่านไฟล์…');
+    if (target.id === 'room-package-file' && api.route().role === 'student') {
+      try {
+        const book = readRoomPackage(await readRoomJson(files[0],ROOM_FILE_LIMIT));
+        if (stale()) return;
+        view.preview = book;
+        api.go('student','preview');
+      } catch (error) {
+        if (!stale()) status(error.message);
+      }
+      return;
+    }
+    if (api.route().role !== 'faculty') return;
+    const id = api.route().id;
+    view.batch = view.receipt = null;
+    // Remove the previous confirmation before reading any new batch.
+    api.render();
+    if (files.length > ROOM_MAX_BATCH) {
+      status('เลือกได้ครั้งละไม่เกิน 20 ไฟล์ กรุณาแบ่งไฟล์แล้วลองอีกครั้ง');
+      return;
+    }
+    const parsed = [];
+    for (const file of files) {
+      if (stale()) return;
+      try { parsed.push({payload:await readRoomJson(file,RESULT_FILE_LIMIT)}); }
+      catch (error) { parsed.push({error:error.message}); }
+    }
+    if (stale()) return;
+    showBatch(id,parsed);
+  }
+
+  function commit(change) {
+    return api.mutate(draft => {
+      const result = change(draft);
+      if (result !== false) checkRoomSpace(draft);
+      return result;
+    });
+  }
+
+  async function copy(selector) {
+    const input = document.querySelector(selector);
+    if (!input?.value) return;
+    try {
+      if (!globalThis.navigator?.clipboard?.writeText) throw Error();
+      await globalThis.navigator.clipboard.writeText(input.value);
+      api.notify('คัดลอกแล้ว');
+    } catch {
+      input.focus();
+      input.select();
+      api.notify('เลือกข้อความไว้แล้ว ใช้คำสั่งคัดลอกของเบราว์เซอร์');
+    }
+  }
+
+  function previewBook(path) {
+    if (path === 'preview') return view.preview;
+    if (path.startsWith('join/')) return readRoomToken(path.slice(5));
+    return null;
+  }
+
+  async function action(name,target) {
+    const {role,id} = api.route();
+    const origin = currentKey();
+    const expected = target.dataset.id;
+    if (name === 'room-sample' && role === 'faculty' && id === 'new') {
+      view.selected = new Map(roomSample(approvedRoomItems(api.state())).map(item => [item.questionId,item.revisionId]));
+      picker();
+      return;
+    }
+    if (name === 'room-join' && role === 'student') {
+      const book = previewBook(id);
+      if (!book || book.roomId !== expected) throw Error('ชุดฝึกเปลี่ยนแล้ว กรุณาตรวจชุดก่อนยืนยัน');
+      const commitResult = await commit(state => {
+        const room = joinRoom(state,book);
+        if (!room.player.rounds.length) startRoomRound(room,'all',0);
+        return room.book.roomId;
+      });
+      if (origin === currentKey()) api.go('student',commitResult.result,'#room-question-heading');
+      return;
+    }
+    if (role === 'faculty') {
+      const room = hostedRoom(api.state(),id);
+      if (!room) throw Error('ไม่พบห้องที่สร้างไว้ในเบราว์เซอร์นี้');
+      if (name === 'room-activity') {
+        const draft = createRoomActivity(api.state(),room,view.scope);
+        if (!draft) throw Error('ขอบเขตที่เลือกยังไม่มีผลส่งกลับให้ใช้วางแผน');
+        api.editActivity(draft,target);
+      } else if (name === 'room-print') {
+        api.print(roomPrint(room,view.scope));
+      } else if (name === 'room-copy-link') {
+        if (roomUrl(api.href(),room.book)) await copy('#room-share-link');
+      } else if (name === 'room-package') {
+        api.download(JSON.stringify(room.book,null,2),'application/json;charset=utf-8','MasteryOS-room-' + id + '.json');
+      } else if (name === 'room-csv' && room.submissions.length) {
+        api.download(roomCsv(room.book,room.submissions),'text/csv;charset=utf-8','MasteryOS-room-' + id + '.csv');
+      } else if (name === 'room-confirm-results' && view.batch?.id === id) {
+        const batch = view.batch.files;
+        const imported = await commit(state => {
+          const latest = hostedRoom(state,id);
+          if (!latest) throw Error('ไม่พบห้อง กรุณาเปิดห้องแล้วตรวจไฟล์อีกครั้ง');
+          return importRoomResults(latest,batch);
+        });
+        if (origin === currentKey()) {
+          view.batch = null;
+          view.receipt = {id,rows:imported.result.rows};
+          status('');
+          api.render();
+          api.notify(imported.result.changed + ' ไฟล์ที่เพิ่มหรืออัปเดตผล' + (imported.saved ? 'แล้ว' : 'ในรอบนี้'));
+        }
+      }
+      return;
+    }
+    const room = joinedRoom(api.state(),id);
+    if (!room) throw Error('ยังไม่ได้ยืนยันเข้าห้องทดลอง');
+    if (name === 'room-copy-result') {
+      await copy('#room-result-text');
+      return;
+    }
+    if (name === 'room-save-result') {
+      if (roomTurn(room).kind !== 'complete') throw Error('ทำรอบฝึกให้จบก่อนบันทึกไฟล์ผล');
+      api.download(JSON.stringify(makeRoomResult(room.book,room.player)),'application/json;charset=utf-8',
+        'MasteryOS-result-' + id + '-' + room.player.playerId + '.json');
+      return;
+    }
+    if (['room-start-round','room-review-round','room-skip','room-continue'].includes(name)) {
+      await commit(state => {
+        const latest = joinedRoom(state,id);
+        if (name === 'room-skip') answerInRoom(latest,expected,null);
+        else if (name === 'room-continue') continueRoom(latest,expected);
+        else startRoomRound(latest,name === 'room-review-round' ? 'review' : 'all',Number(expected));
+      });
+      if (origin === currentKey()) {
+        const next = roomTurn(joinedRoom(api.state(),id));
+        api.go('student',id,next.kind === 'question' ? '#room-question-heading' : undefined);
+      }
+    }
+  }
+
+  async function submit(operation,form,value) {
+    const {role,id} = api.route();
+    const origin = currentKey();
+    if (operation === 'room-create' && role === 'faculty' && id === 'new') {
+      const refs = [...view.selected].map(([questionId,revisionId]) => ({questionId,revisionId}));
+      const name = value('room-name');
+      const result = await commit(state => createHosted(state,name,refs).book.roomId);
+      if (origin === currentKey()) {
+        view.selected.clear();
+        api.go('faculty',result.result);
+      }
+    } else if (operation === 'room-open-link' && role === 'student') {
+      const input = value('link').trim();
+      let hash = input;
+      if (!input.startsWith('#')) {
+        try {
+          const url = new URL(input);
+          if (!['http:','https:'].includes(url.protocol)) throw Error();
+          hash = url.hash;
+        } catch { throw Error('วางลิงก์ห้องทดลองจากอาจารย์ หรือใช้ไฟล์ชุดฝึก JSON'); }
+      }
+      if (!hash.startsWith('#student/rooms/join/')) throw Error('ลิงก์นี้ไม่ใช่ลิงก์เข้าห้องทดลอง');
+      const token = hash.slice('#student/rooms/join/'.length);
+      readRoomToken(token);
+      api.go('student','join/' + token);
+    } else if (operation === 'room-open-result' && role === 'faculty' && hostedRoom(api.state(),id)) {
+      const copied = value('result').trim();
+      if (!copied || copied.length > 4096) throw Error('วางข้อความผล JSON ฉบับเต็ม หรือเลือกไฟล์ผลแทน');
+      fileRequest++;
+      let entry;
+      try { entry = {payload:JSON.parse(copied)}; }
+      catch { entry = {error:'อ่านข้อความผลไม่ได้ ลองคัดลอกข้อความฉบับเต็มอีกครั้ง'}; }
+      showBatch(id,[entry]);
+    } else if (operation === 'room-answer' && role === 'student') {
+      const choice = value('choice');
+      if (!/^[0-4]$/.test(choice)) throw Error('เลือกหนึ่งคำตอบก่อนส่ง หรือกดข้ามข้อนี้');
+      await commit(state => answerInRoom(joinedRoom(state,id),form.dataset.id,Number(choice)));
+      if (origin === currentKey()) api.go('student',id,'[data-feedback]');
+    }
+  }
+
+  function prefill(questionId,revisionId) {
+    const approved = approvedRoomItems(api.state()).some(item => item.questionId === questionId && item.revisionId === revisionId);
+    if (!approved) throw Error('ข้อสอบเปลี่ยนฉบับแล้ว กรุณาเปิดรายการใหม่');
+    Object.assign(view,{clo:'',skill:'',search:'',selected:new Map([[questionId,revisionId]])});
+  }
+
+  return {render,input,change,submit,action,cancelRead,reset,prefill,handlesAction:name => actions.has(name),handlesForm:name => forms.has(name)};
+}
+
+return { createRoomWorkspace };
+})();
+const module35 = (() => {
+const { PLAN_PROFILES, PLAN_SCALE, PLAN_VOCAB } = module6;
 
 
 const PLAN_LIMITS = Object.freeze({ characters:24000, lines:400, topics:24, name:160 });
@@ -7897,15 +12068,18 @@ function rankPlanText(text) {
 
 return { PLAN_LIMITS, PLAN_MODEL, PLAN_EXAMPLES, rankPlanText };
 })();
-const module22 = (() => {
-const { CLOS } = module2;
-const { PLAN_PROFILES } = module20;
-const { PLAN_LIMITS, rankPlanText } = module21;
+const module36 = (() => {
+const { CLOS } = module3;
+const { PLAN_PROFILES } = module6;
+const { PLAN_LIMITS, rankPlanText } = module35;
 
 
 
 
 const administrative = /^(?:ข้อมูล(?:ผู้สอน|ติดต่อ)|ชื่อ(?:ผู้สอน|อาจารย์|รายวิชา)|รายละเอียดผู้สอน|อาจารย์ผู้สอน|ผู้สอน|ห้องเรียน|สถานที่เรียน|วันหยุด|กำหนดวันหยุด|หัวกระดาษ|แผนการสอน|ปฏิทิน|รายวิชา|instructor|contact|course\s+(?:title|code)|room|holiday|header|syllabus)(?:\b|[\s:：]|(?=[\u0e00-\u0e4e])|$)/i;
+const administrativeTask = /^(?:(?:ให้(?:นักศึกษา|ผู้เรียน)|นักศึกษา|ผู้เรียน)\s*)?(?:(?:วางแผน|ชี้แจง|กำหนด|ตรวจสอบ|ติดตาม|ประเมิน)\s*){0,2}(?:การส่ง(?:รายงาน|งาน|การบ้าน)|กำหนดส่ง(?:งาน|รายงาน)|การเข้าชั้นเรียน|ตารางสอบ|การลงทะเบียน)/i;
+const courseOperations = /เช(?:็ก|็ค|ค)\s*ชื่อ|ลงชื่อเข้า(?:ชั้น|เรียน)|ชั่วโมง(?:เข้า)?เรียน|เวลา(?:เข้า|ออก)ชั้นเรียน|เวลาเข้า(?:เรียน|ห้องเรียน)|บันทึกเวลา(?=\s*(?:เข้าเรียน|เรียน|เข้าออก|[.!;]?$))|(?:ตาราง|กำหนด(?:การ)?)ส่ง(?:เอกสาร|รายงาน|งาน|การบ้าน)|(?:เตรียม|รวบรวม|ส่ง)เอกสารประกอบการ(?:เรียน|สอน)|\b(?:attendance|class hours|submission schedule|timesheet)\b/i;
+const taskBoundary = /\s+[–—-]\s+|[;；]|(?:และ|พร้อมทั้ง|รวมทั้ง|แล้ว(?:จึง)?)\s*(?=(?:ให้ผู้เรียน|ให้นักศึกษา|เช(?:็ก|็ค|ค)\s*ชื่อ|บันทึก|วิเคราะห์|ติดตาม|ประเมิน|ตรวจสอบ|อธิบาย|เปรียบเทียบ|ชี้แจง|จัดตาราง))/i;
 const tableLabel = /^(?:สัปดาห์(?:ที่)?|บทที่|หน่วย|รหัส|CLO|หัวข้อ(?:การสอน)?|รายละเอียด|เนื้อหา|กิจกรรม|เงื่อนไข|week|unit|chapter|topic|content|details|activity|conditions?)$/i;
 const continuation = /^(?:(?:กติกา|เงื่อนไข|รายละเอียด|เกณฑ์|สาระสำคัญ|เนื้อหา|ตัวอย่าง|condition|criteria|rule|details?|content|example)(?:\s*[:：]|\s+)|กิจกรรม\s*|(?:activity|exercise)\s*[:：]|\s*(?:หาก|เมื่อ|ถ้า|ตัวชี้วัด|if\b|when\b|marker\b))/i;
 const detailLabel = /^(?:กติกา|เงื่อนไข|รายละเอียด|เกณฑ์|สาระสำคัญ|เนื้อหา|ตัวอย่าง|condition|criteria|rule|details?|content|example)(?:\s*[:：]\s*|\s+)/i;
@@ -7923,6 +12097,54 @@ const reasoningAction = /ประเมิน|ชั่งน้ำหนัก
 const decisionAction = /เปรียบเทียบ|จัดลำดับ|คัดเลือก|เลือก|\b(?:compare|rank|select)\b/i;
 const decisionOptions = /ทางเลือก|แผนดำเนินงาน|แผนติดตาม|\b(?:options?|plans?)\b/i;
 const decisionContext = /เป้าหมาย|เงื่อนไข|เกณฑ์|ข้อจำกัด|ทรัพยากร|\b(?:goals?|criteria|constraints?)\b/i;
+const mechanismTopic = /โมเลกุล|ระดับเซลล์|วิถีสัญญาณ|การส่งสัญญาณ|การถ่ายทอดสัญญาณ|โครงสร้างสาร|ช่องไอออน|การขนส่ง|ความเข้มข้น|เซลล์ตอบสนอง|การออกฤทธิ์/i;
+const mechanismVerb = /อธิบาย|เชื่อมโยง|ทำนาย|คาดการณ์|อิทธิพล|ส่งผล|เปลี่ยนแปลง|เพิ่มขึ้น|ลดลง|ออกฤทธิ์|กระตุ้น/i;
+const evidenceTopic = /ข้อมูล|หลักฐาน|สมมติฐาน|กรณีศึกษา|บันทึก|เหตุการณ์|ลำดับเวลา|ผลตรวจ|ข้อสรุป|การตีความ/i;
+const evidenceVerb = /ประเมิน|พิจารณา|วิเคราะห์|แยกแยะ|ตรวจสอบ|ชั่งน้ำหนัก|อนุมาน|เรียงลำดับ|ระบุ|สืบหา/i;
+const decisionVerb = /เลือก|ตัดสินใจ|กำหนด|วางแผน|จัดลำดับ|เสนอแนวทาง|เปรียบเทียบ|คัดเลือก/i;
+const decisionTarget = /ทางเลือก|แนวทาง|แผน|วิธีดำเนินการ|การดำเนินการ|การกระทำ|ติดตาม|ขั้นตอนถัดไป|ขั้นตอนต่อไป|วิธีติดตาม/i;
+const followup = /แผนติดตาม|กำหนด(?:สิ่ง|ตัวชี้วัด|รายการ|ช่วงเวลา|ความถี่).*ติดตาม|ติดตาม(?:ผล|การตอบสนอง)/i;
+const purpose = /(?:เพื่อ(?:ที่จะ|ให้)?|ก่อน(?:ที่จะ)?|แล้ว(?:จึง|ให้)?)\s*(?=(?:เลือก|ตัดสินใจ|กำหนด|วางแผน|จัดลำดับ|เสนอแนวทาง|คัดเลือก))/i;
+const parallelObjectives = /(?:และ|รวมทั้ง|พร้อมทั้ง)\s*(?=(?:อธิบาย|วิเคราะห์|ประเมิน|เลือก|ตัดสินใจ|วางแผน|กำหนด|เสนอแนวทาง))/i;
+
+const purposeReason = [
+  'เน้นอธิบายการเปลี่ยนแปลงหรือกลไกระดับโมเลกุลและเซลล์',
+  'เน้นพิจารณาหลักฐาน เหตุการณ์ หรือข้อสรุป',
+  'เน้นเลือกการกระทำตามเงื่อนไขหรือวางแผนติดตาม'
+];
+
+function objectiveEvidence(text) {
+  const decision = decisionVerb.test(text) &&
+    ((decisionTarget.test(text) && decisionContext.test(text)) || followup.test(text) || /(?:เลือก|ตัดสินใจ).*(?:แนวทาง|วิธีดำเนินการ|ขั้นตอนถัดไป)/.test(text));
+  const mechanism = mechanismVerb.test(text) && (mechanismTopic.test(text) || mechanisticAgent.test(text) && mechanisticContext.test(text));
+  const reasoning = evidenceVerb.test(text) && evidenceTopic.test(text) &&
+    (reasoningEvidence.test(text) || /ลำดับ|เหตุการณ์|ข้อสรุป|ผลตรวจ|กรณีศึกษา/.test(text));
+  return [mechanism,reasoning,decision];
+}
+
+function objectiveFocus(parts) {
+  const instructional = [parts.title,...parts.conditions,...parts.activities].filter(text =>
+    objectiveStart.test(text) || objectiveEvidence(text).some(Boolean));
+  const main = instructional.find(text => purpose.test(text));
+  if (main) {
+    const target = main.split(purpose).at(-1);
+    if (objectiveEvidence(target)[2]) return {index:2,target};
+  }
+  const clauses = instructional.flatMap(text => {
+    const goal = text.split(/(?:โดยใช้|โดยอาศัย|จากข้อมูลเกี่ยวกับ|จากบริบท)/i)[0];
+    return goal.split(parallelObjectives);
+  });
+  const indexes = new Set();
+  for (const clause of clauses) {
+    const signals = objectiveEvidence(clause);
+    if (signals[2] && /^\s*(?:ให้(?:นักศึกษา|ผู้เรียน)\s*)?(?:ฝึก\s*)?(?:เลือก|ตัดสินใจ|กำหนด|วางแผน|จัดลำดับ|คัดเลือก|เสนอแนวทาง)/i.test(clause)) {
+      indexes.add(2);
+    } else {
+      for (let i = 0; i < signals.length; i++) if (signals[i]) indexes.add(i);
+    }
+  }
+  return indexes.size > 1 ? {mixed:true} : {index:[...indexes][0]};
+}
 
 function semanticContext(text) {
   return [
@@ -7931,6 +12153,16 @@ function semanticContext(text) {
     decisionAction.test(text) && decisionOptions.test(text) && decisionContext.test(text) ? .24 : 0
   ];
 }
+
+function isCourseOperation(text) {
+  return administrativeTask.test(text) || courseOperations.test(text);
+}
+
+function isLearningTask(text) {
+  return objectiveEvidence(text).some(Boolean) ||
+    (domain.test(text) && /บันทึก|วัด|อธิบาย|วิเคราะห์|ตีความ|เปรียบเทียบ|ติดตามผล/.test(text));
+}
+
 function planClo(value) {
   const match = typeof value === 'string' && value.trim().match(/^CLO\s*([123])$/i);
   return match ? CLOS[Number(match[1]) - 1].id : null;
@@ -7953,7 +12185,9 @@ function groupsOf(lines) {
       continue;
     }
     const columns = text.split(/[|\t]/).map(column => column.trim()).filter(Boolean);
-    if (administrative.test(text) || (columns.length > 1 && columns.every(column => tableLabel.test(column)))) {
+    const adminLine = administrativeTask.test(text) && !text.split(taskBoundary)
+      .some(task => !isCourseOperation(task.trim()) && isLearningTask(task));
+    if (administrative.test(text) || adminLine || (columns.length > 1 && columns.every(column => tableLabel.test(column)))) {
       omitted.push({number:index + 1,text:raw,reason:'administrative'});
       group = undefined;
       continue;
@@ -8016,20 +12250,46 @@ function unpack(group) {
   return {title,conditions:conditions.filter(Boolean),activities,statedClos:[...clos]};
 }
 
+function analyzeObjectives(parts,structured) {
+  if (parts.statedClos.length) return suggest(parts,structured);
+  const fields = [parts.title,...parts.conditions,...parts.activities];
+  if (!fields.some(isCourseOperation)) return suggest(parts,structured);
+
+  const keep = text => text.split(taskBoundary).map(clause => clause.trim()).filter(clause => clause && !isCourseOperation(clause));
+  const titleParts = keep(parts.title);
+  const conditions = parts.conditions.flatMap(keep);
+  const activities = parts.activities.flatMap(keep);
+  // A subject label can give context, but cannot supply the learning goal of an administrative task.
+  const titleHasTask = titleParts.some(text =>
+    (objectiveStart.test(text) || /^(?:บันทึก|กำหนด|วัด|ติดตาม)/.test(text)) && isLearningTask(text));
+  if (![...conditions,...activities].some(isLearningTask) && !titleHasTask)
+    return {inferred:null,suggestion:null,issue:'administrative'};
+  return suggest({...parts,title:titleParts.join(' '),conditions,activities},structured);
+}
+
 function suggest(parts,structured) {
   const basis = [parts.title,...parts.conditions,...parts.activities].join('\n');
   const vector = rankPlanText(basis);
-  const strengths = semanticContext(basis);
-  const ranking = vector.ranking.map(item => ({...item,
-    supportedSimilarity:item.similarity + strengths[Number(item.clo.slice(-1)) - 1]
-  })).sort((a,b) => b.supportedSimilarity - a.supportedSimilarity);
+  const objective = objectiveFocus(parts);
+  const strengths = semanticContext(objective.target ?? basis);
+  if (objective.index !== undefined) strengths[objective.index] += .34;
+  const target = objective.target && rankPlanText(objective.target);
+  const focused = new Map(target ? target.ranking.map(item => [item.key,item.similarity]) : []);
+  const ranking = vector.ranking.map(item => {
+    const similarity = focused.size ? item.similarity * .4 + (focused.get(item.key) ?? 0) * .6 : item.similarity;
+    return {...item,similarity,supportedSimilarity:similarity + strengths[Number(item.clo.slice(-1)) - 1]};
+  }).sort((a,b) => b.supportedSimilarity - a.supportedSimilarity);
   const [top] = ranking;
   const rival = ranking.find(item => item.clo !== top.clo);
   const relevant = domain.test(basis) || strengths.some(Boolean);
+  if (objective.mixed && relevant) return {inferred:null,suggestion:null,issue:'multiple-clo'};
   // Corroborate the best cross-CLO separation with recognized course language. Scores are not probabilities.
   const strong = relevant && vector.tokens >= 2 && vector.knownLength >= vector.relevantLength * .55 &&
-    top.similarity >= .28 && top.supportedSimilarity - rival.supportedSimilarity >= .12;
-  const inferred = strong ? {clo:top.clo,profileKey:top.key} : null;
+    top.similarity >= (objective.index === undefined ? .28 : .16) &&
+    top.supportedSimilarity - rival.supportedSimilarity >= .12 &&
+    (objective.index === undefined || Number(top.clo.slice(-1)) - 1 === objective.index);
+  const inferred = strong ? {clo:top.clo,profileKey:top.key,
+    reason:purposeReason[objective.index] ?? 'เชื่อมใจความในแผนกับหัวข้อการเรียนรู้ที่ใกล้เคียง'} : null;
   const stated = parts.statedClos;
   if (!relevant) return {inferred,suggestion:null,issue:structured ? 'out-of-scope' : 'unrecognized'};
   if (stated.length > 1) return {inferred,suggestion:null,issue:'multiple-clo'};
@@ -8074,9 +12334,9 @@ function analyzeTeachingPlan(text,{sourceName = ''} = {}) {
       omitted.push(...sourceLines.map(line => ({...line,reason:'administrative'})));
       continue;
     }
-    const matching = suggest(parts,group.structured);
-    if (matching.issue === 'unrecognized') {
-      omitted.push(...sourceLines.map(line => ({...line,reason:'unrecognized'})));
+    const matching = analyzeObjectives(parts,group.structured);
+    if (matching.issue === 'unrecognized' || matching.issue === 'administrative') {
+      omitted.push(...sourceLines.map(line => ({...line,reason:matching.issue})));
       continue;
     }
     if (topics.length === PLAN_LIMITS.topics) return reject('topic-limit','แผนมีหัวข้อมากเกินไป แบ่งแผนเป็นส่วนก่อนนำเข้า');
@@ -8091,9 +12351,9 @@ function analyzeTeachingPlan(text,{sourceName = ''} = {}) {
 
 return { planClo, choosePlanMatch, analyzeTeachingPlan };
 })();
-const module23 = (() => {
-const { validateQuestion } = module5;
-const { choosePlanMatch } = module22;
+const module37 = (() => {
+const { validateQuestion } = module4;
+const { choosePlanMatch } = module36;
 
 
 
@@ -8342,12 +12602,12 @@ function draftPlanQuestion(topic,confirmed) {
 
 return { PLAN_DRAFT_SOURCE, draftPlanQuestion };
 })();
-const module19 = (() => {
-const { mastery } = module5;
-const { PLAN_PROFILES } = module20;
-const { PLAN_EXAMPLES, PLAN_LIMITS, PLAN_MODEL, rankPlanText } = module21;
-const { analyzeTeachingPlan, choosePlanMatch } = module22;
-const { PLAN_DRAFT_SOURCE, draftPlanQuestion } = module23;
+const module34 = (() => {
+const { mastery } = module4;
+const { PLAN_PROFILES } = module6;
+const { PLAN_EXAMPLES, PLAN_LIMITS, PLAN_MODEL, rankPlanText } = module35;
+const { analyzeTeachingPlan, choosePlanMatch } = module36;
+const { PLAN_DRAFT_SOURCE, draftPlanQuestion } = module37;
 
 
 
@@ -8490,8 +12750,8 @@ function recommendTeaching(state,topic,{match,scope,questionRefs = []} = {}) {
 
 return { teachingEngine, recommendTeaching };
 })();
-const module24 = (() => {
-const { PLAN_LIMITS } = module21;
+const module38 = (() => {
+const { PLAN_LIMITS } = module35;
 
 
 const PLAN_FILE_LIMIT = 5 * 1024 * 1024;
@@ -8714,14 +12974,14 @@ async function readPlanFile(file) {
 
 return { PLAN_FILE_LIMIT, PLAN_PDF_PAGES, documentText, readDocx, pdfLines, readPdf, readPlanFile };
 })();
-const module25 = (() => {
-const { masteryBySkill } = module4;
-const { skillLabel } = module3;
-const { CLOS, studentName } = module2;
-const { badge, button, cloChip, empty, esc, heading, icon, pct, routeLink, subjectArt } = module6;
-const { teachingEngine } = module19;
-const { adjustmentFor, adjustmentLabel, findPlan, linkedQuestion, planQuestionRefs, planScope, storedPlans } = module14;
-const { activeRevision, pendingRevision } = module5;
+const module39 = (() => {
+const { masteryBySkill } = module20;
+const { skillLabel } = module5;
+const { CLOS, studentName } = module3;
+const { badge, button, cloChip, empty, esc, heading, icon, pct, routeLink, subjectArt } = module17;
+const { teachingEngine } = module34;
+const { adjustmentFor, adjustmentLabel, findPlan, linkedQuestion, planQuestionRefs, planScope, storedPlans } = module16;
+const { activeRevision, pendingRevision } = module4;
 
 
 
@@ -8736,7 +12996,7 @@ const sourceModes = {
 };
 const issueLabels = {
   conflict:'CLO ที่ระบุขัดกับหัวข้อที่โมเดลเสนอ',
-  'multiple-clo':'พบหลายรหัส CLO กรุณาเลือกผลลัพธ์ที่หัวข้อนี้วัด',
+  'multiple-clo':'พบหลาย CLO ที่เป็นไปได้ กรุณาเลือกผลลัพธ์ที่หัวข้อนี้วัด',
   ambiguous:'หลักฐานไม่ชัดพอให้เสนอ CLO',
   'out-of-scope':'ข้อความอาจอยู่นอกขอบเขตรายวิชา'
 };
@@ -8815,7 +13075,7 @@ function topicReview(workspace) {
       return `<article class="card plan-topic"><div class="plan-topic-head">
         <h3>${esc(topic.title || 'หัวข้อบรรทัด ' + topic.source.startLine)}</h3>${badge(label || 'รออาจารย์ทวน',topic.issue ? 'amber' : 'teal')}</div>
         ${topic.issue === 'conflict' ? `<p class="muted">ในแผน ${esc(topic.statedClos.join(', '))} · โมเดลเสนอ ${esc(topic.inferred?.clo)}</p>` :
-        topic.suggestion?.basis === 'model' && profile ? `<p class="muted">โมเดลเชื่อมกับ ${esc(profile.name)} · ${esc(profile.clo)}</p>` : ''}
+        topic.suggestion?.basis === 'model' && profile ? `<p class="muted">โมเดลเชื่อมกับ ${esc(profile.name)} · ${esc(profile.clo)} ${esc(topic.inferred.reason)}</p>` : ''}
         ${planCitation(topic.source)}
         <label class="plan-check"><input type="checkbox" name="include-${topic.id}" data-plan-field="include"${carry}${include ? ' checked' : ''}> เก็บหัวข้อนี้</label>
         <label class="field">ชื่อหัวข้อ<input name="title-${topic.id}" data-plan-field="title"${carry} value="${esc(topic.title)}" maxlength="100"></label>
@@ -8841,7 +13101,10 @@ function questionsPanel(state,plan) {
       return `<article class="card plan-topic"><div class="question-meta">${cloChip(topic.clo)}${status ? badge(question.id + ' · ' + status,'teal') : badge('ยังไม่มีข้อสอบ')}</div>
         <h3>${esc(topic.title)}</h3>${planCitation(topic.source)}
         ${revision?.planLink?.aligned === false ? '<p class="muted">ฉบับนี้แยกออกจากผลเฉพาะหัวข้อ</p>' : ''}
-        ${generated?.status === 'needs-input' ? `<p class="muted">${esc(generated.message)} เช่น ระบุว่า “หาก … จะ …”</p>` : ''}
+        ${generated?.status === 'needs-input' ? `<details class="start-guide"><summary>ทำอย่างไรเมื่อยังร่างไม่ได้</summary>
+          <p>${esc(generated.message)} ตัวอย่างกติกาสมมติ “หากสัญญาณ X สูงกว่า 5 หน่วย ให้เลือกวิธี A”</p>
+          <p>เปิดร่างด้วยตนเอง แล้วใส่คำถาม ตัวเลือก คำตอบ และเหตุผลจากกติกาที่ระบุชัดเจนในโจทย์ ร่างจะเชื่อมกับแผนและเข้าคิวตรวจของอาจารย์</p>
+          ${routeLink('faculty','plan/import','กลับไปวิเคราะห์ข้อความแผน','btn quiet')}</details>` : ''}
         <div class="actions">${revision ? button(revision.status === 'pending' ? 'ตรวจร่างข้อสอบ' : 'เปิดข้อสอบ ' + question.id,
           revision.status === 'pending' ? 'review' : 'edit','btn secondary','',question.id)
           : button(generated?.status === 'draft' ? 'ร่างข้อสอบ' : 'เปิดร่างด้วยตนเอง','plan-draft','btn primary','',topic.id)}</div></article>`;
@@ -8960,12 +13223,12 @@ function facultyPlan(state,page,workspace,mode) {
 
 return { planLink, planCitation, questionPlanEvidence, planRoute, adviceDraftKey, planAdviceSelection, planAdvice, suggestedActivity, facultyPlan };
 })();
-const module18 = (() => {
-const { teachingEngine } = module19;
-const { choosePlanMatch } = module22;
-const { readPlanFile } = module24;
-const { confirmTeachingPlan, findPlan, linkedQuestion, planScope, revisedPlanText, savePlanAdjustment } = module14;
-const { adviceDraftKey, planAdvice, planAdviceSelection, planRoute, suggestedActivity } = module25;
+const module33 = (() => {
+const { teachingEngine } = module34;
+const { choosePlanMatch } = module36;
+const { readPlanFile } = module38;
+const { confirmTeachingPlan, findPlan, linkedQuestion, planScope, revisedPlanText, savePlanAdjustment } = module16;
+const { adviceDraftKey, planAdvice, planAdviceSelection, planRoute, suggestedActivity } = module39;
 
 
 
@@ -9206,13 +13469,17 @@ function createPlanWorkspace(api,readFile = readPlanFile) {
 
 return { createPlanWorkspace };
 })();
-const module26 = (() => {
-const { matchesQuestionScope, skillLabel } = module3;
-const { skillOptions, skillPanel, skillTag } = module1;
-const { CLOS, SIM_AI, SIMULATION_NOTICE, studentName } = module2;
-const { activeRevision, mastery, pendingQuestions, pendingRevision, rankedGaps } = module5;
-const { analysisNav, badge, button, cardHead, cloChip, empty, esc, formatDate, heading, icon, letter, pct, routeLink, subjectArt } = module6;
-const { planLink, questionPlanEvidence } = module25;
+const module40 = (() => {
+const { gettingStarted } = module23;
+const { printButton } = module21;
+const { matchesQuestionScope, skillLabel } = module5;
+const { skillOptions, skillPanel, skillTag } = module19;
+const { CLOS, SIM_AI, SIMULATION_NOTICE, studentName } = module3;
+const { activeRevision, mastery, pendingQuestions, pendingRevision, rankedGaps } = module4;
+const { analysisNav, badge, button, cardHead, cloChip, empty, esc, formatDate, heading, icon, letter, pct, routeLink, subjectArt } = module17;
+const { planLink, questionPlanEvidence } = module39;
+
+
 
 
 
@@ -9267,9 +13534,11 @@ function facultyOverview(state) {
   const active = state.questions.filter(activeRevision).length;
   const tools = csvAction() + button('คืนค่าข้อมูลจำลอง','reset','btn secondary','reset');
   const shortcuts = '<div class="overview-shortcuts">' + planLink('แผนการสอนและ AI','btn primary') +
-    routeLink('faculty','learners','ดูรายบุคคล','btn secondary') + '</div>';
+    routeLink('faculty','learners','ดูรายบุคคล','btn secondary') +
+    routeLink('faculty','rooms','ห้องทดลอง','btn secondary','book') +
+    routeLink('faculty','data','ศูนย์ข้อมูล','btn secondary') + '</div>';
   return heading('ภาพรวม','ดูผลของกลุ่มผู้เรียนจำลองและตรวจโจทย์ก่อนนำไปใช้ฝึก',
-    shortcuts + '<div class="overview-tools-desktop">' + tools + '</div>') +
+    shortcuts + '<div class="overview-tools-desktop">' + tools + '</div>') + gettingStarted('faculty') +
     `<div class="kpi-grid">${kpi('คะแนนความเข้าใจของกลุ่ม',pct(stats.percent),'ตอบถูก ' + stats.correct + ' จาก ' + stats.assessed + ' คู่','mastery')}
     ${kpi('ผู้เรียนจำลอง',state.students.length,'หน้าของนักศึกษาใช้รหัส S01','users','blue')}
     ${kpi('ข้อสอบที่อนุมัติแล้ว',active,'เฉพาะฉบับที่ใช้ฝึกปัจจุบัน','book','violet')}
@@ -9279,12 +13548,12 @@ function facultyOverview(state) {
     <div class="faculty-grid">${gapCard(stats)}${cohortChart(stats)}</div>
     <section class="review-panel">${cardHead('ร่างที่รอตรวจ','',routeLink('faculty','queue','ดูรายการรอตรวจ','btn quiet','chevron'))}
     ${queue.length ? reviewCard(queue[0],true) : empty('ตรวจร่างครบแล้ว','เมื่อมีข้อสอบส่งมาตรวจ จะแสดงในรายการนี้')}</section>
-    <div class="overview-tools-mobile">${tools}</div>`;
+    <div class="overview-tools-mobile">${tools}</div>${printButton()}`;
 }
 
 function facultyAnalytics(state,skillFilters) {
   const stats = cohort(state);
-  return heading('วิเคราะห์ราย CLO','ดูผลรายหัวข้อและแยกคะแนนออกจากจำนวนครั้งที่ฝึก',csvAction()) + analysisNav('analytics') +
+  return heading('วิเคราะห์ราย CLO','ดูผลรายหัวข้อและแยกคะแนนออกจากจำนวนครั้งที่ฝึก',csvAction() + printButton()) + analysisNav('analytics') +
     `<div class="kpi-grid analytics-kpis">${kpi('คะแนนความเข้าใจของกลุ่ม',pct(stats.percent),'ตอบถูก ' + stats.correct + ' จาก ' + stats.assessed + ' คู่','mastery')}
     ${kpi('ความครอบคลุมการประเมิน',stats.assessed,'จาก ' + stats.available + ' คู่ผู้เรียน–ข้อสอบที่ประเมินได้','users','blue')}
     ${kpi('จำนวนครั้งที่ส่งคำตอบ',stats.attempts,'รวมการตอบซ้ำและข้อสอบฉบับก่อนหน้า','practice','violet')}</div>
@@ -9392,21 +13661,33 @@ function editorBody(question,planDraft) {
 return { STATUS, facultyOverview, facultyAnalytics, bankResults, facultyBank, facultyQueue, reviewBody, editorBody };
 })();
 const module0 = (() => {
-const { skillPanelResults } = module1;
-const { templateSkill, UNCLASSIFIED_SKILL, validSkill } = module3;
-const { CLOS, DEMO_STUDENT, SIM_AI, STORAGE_KEY, studentName } = module2;
-const { exportCsv } = module7;
-const { openDemo } = module8;
-const { advanceSession, currentSession, pendingQuestions, pendingRevision, practiceItems, reviewQuestion, saveQuestion, selectAnswer, skipQuestion, startSession, submitAnswer } = module5;
+const { dataCenter, readBackupFile } = module1;
+const { facultyItems, filteredItems, itemFilters, itemResults, itemsCsv } = module18;
+const { demoPrint } = module21;
+const { savedLabel, savedList, toggleSavedQuestion } = module23;
+const { skillPanelResults } = module19;
+const { templateSkill, UNCLASSIFIED_SKILL, validSkill } = module5;
+const { CLOS, DEMO_STUDENT, SIM_AI, STORAGE_KEY, studentName } = module3;
+const { exportCsv } = module24;
+const { backupText, openDemo, readBackup } = module13;
+const { advanceSession, currentSession, pendingQuestions, pendingRevision, practiceItems, reviewQuestion, saveQuestion, selectAnswer, skipQuestion, startSession, submitAnswer } = module4;
 const { simulatedContent } = module10;
-const { MENUS, button, esc, icon, shell } = module6;
-const { studentDashboard, studentJourney, studentMastery } = module15;
-const { practiceLabel, studentPractice } = module16;
-const { HISTORY_PAGE_SIZE, attemptCount, attemptRows, facultyLearner, facultyLearners, filteredAttempts, learnerRoster, noAttempts } = module17;
-const { createPlanWorkspace } = module18;
-const { facultyPlan, planRoute } = module25;
-const { savePlanQuestion } = module14;
-const { bankResults, editorBody, facultyAnalytics, facultyBank, facultyOverview, facultyQueue, reviewBody } = module26;
+const { MENUS, button, esc, icon, shell } = module17;
+const { studentDashboard, studentJourney, studentMastery } = module25;
+const { practiceLabel, studentPractice } = module26;
+const { HISTORY_PAGE_SIZE, attemptCount, attemptRows, facultyLearner, facultyLearners, filteredAttempts, learnerRoster, noAttempts } = module27;
+const { createRoomWorkspace } = module28;
+const { roomActivityBody, roomActivityText } = module29;
+const { createPlanWorkspace } = module33;
+const { facultyPlan, planRoute } = module39;
+const { savePlanQuestion } = module16;
+const { bankResults, editorBody, facultyAnalytics, facultyBank, facultyOverview, facultyQueue, reviewBody } = module40;
+
+
+
+
+
+
 
 
 
@@ -9434,6 +13715,10 @@ let state = snapshot.state;
 const emptyFilters = () => ({search:'',clo:'',status:'',skillLevel:''});
 let skillFilters = {};
 let filters = emptyFilters();
+let itemView = itemFilters();
+let dataPreview = null;
+let dataStatus = '';
+let dataRequest = 0;
 let learnerSearch = '';
 const emptyAttemptFilters = () => ({scope:'all',clo:'',origin:'',skillLevel:''});
 let attemptFilters = emptyAttemptFilters();
@@ -9449,11 +13734,21 @@ const planner = createPlanWorkspace({
   refresh:refreshOnNavigation,notify:message,
   editor:(draft,target) => showDialog('ร่างข้อสอบจากแผน',editorBody(undefined,draft),target,{planDraft:draft})
 });
+const rooms = createRoomWorkspace({
+  state:() => state,route:() => route,href:() => location.href,print:openPrint,
+  editActivity:(draft,target) => showDialog('ปรับกิจกรรมจากผลห้อง',roomActivityBody(draft),target,{roomActivity:draft}),
+  go:(role,id,focus) => go(role,'rooms',id,false,focus),render,download,
+  mutate:change => mutate(change,{requireRoomSpace:true}),
+  notify:(text,error = false) => message(text,error ? 'rose' : 'teal')
+});
 const key = ({ role,page,id,feedback }) => [role,page,id,feedback ? 'feedback' : ''].filter(Boolean).join('/');
 
 function parseRoute() {
   const parts = location.hash.slice(1).split('/');
   const [role,page,id,view] = parts;
+  if ((role === 'faculty' || role === 'student') && page === 'rooms') return {role,page,id:parts.slice(2).join('/')};
+  if (role === 'faculty' && page === 'data') return {role,page,id:''};
+  if (role === 'faculty' && page === 'items') return {role,page,id:''};
   if (role === 'faculty' && page === 'plan') return {role,page,id:parts.slice(2).join('/')};
   if (role === 'faculty' && page === 'learners') {
     return {role,page,id:parts.slice(2).join('/').toUpperCase()};
@@ -9465,6 +13760,8 @@ function parseRoute() {
 function useRoute(next) {
   if (key(next) !== key(route)) {
     planner.cancelRead();
+    rooms.cancelRead();
+    clearDataPreview();
     skillFilters = {};
   }
   if (next.page === 'learners' && key(next) !== key(route)) {
@@ -9480,7 +13777,10 @@ function render() {
     dashboard: () => studentDashboard(state), journey: () => studentJourney(state),
     practice: () => studentPractice(state,route.id,route.feedback), mastery: () => studentMastery(state,skillFilters),
     overview: () => facultyOverview(state), analytics: () => facultyAnalytics(state,skillFilters),
+    items: () => facultyItems(state,itemView),
+    data: () => dataCenter(snapshot,dataPreview,dataStatus),
     bank: () => facultyBank(state,filters), queue: () => facultyQueue(state),
+    rooms: () => rooms.render(state,route.role,route.id),
     plan: () => facultyPlan(state,planRoute(state,route.id),planner.view,snapshot.mode),
     learners: () => route.id ? facultyLearner(state,learner,snapshot.mode,attemptFilters,skillFilters) : facultyLearners(state,learnerSearch)
   };
@@ -9490,7 +13790,7 @@ function render() {
     snapshot.mode === 'recovery' ? button('ดาวน์โหลดข้อมูลสำรอง JSON','backup','btn secondary','download') : '',snapshot.mode);
   const title = route.page === 'learners'
     ? learner ? studentName(learner) + ' · ' + learner.id : route.id ? 'ไม่พบผู้เรียน' : 'ผลรายบุคคล'
-    : route.page === 'plan' ? 'แผนการสอนและ AI' : MENUS[route.role].find(item => item[0] === route.page)[1];
+    : route.page === 'data' ? 'ศูนย์ข้อมูล' : route.page === 'items' ? 'วิเคราะห์รายข้อ' : route.page === 'rooms' ? 'ห้องทดลอง' : route.page === 'plan' ? 'แผนการสอนและ AI' : MENUS[route.role].find(item => item[0] === route.page)[1];
   document.title = title + ' | MasteryOS · เดโมฝึกเภสัชบำบัด';
   updateTabNotice();
 }
@@ -9504,7 +13804,9 @@ function updateTabNotice() {
   notice.hidden = !externalUpdate;
   if (!externalUpdate) return;
   const text = dialogNotice
-    ? 'มีข้อมูลใหม่จากอีกแท็บ เก็บข้อความที่กรอกก่อนปิด แล้วเปลี่ยนหน้าเพื่อรับข้อมูลล่าสุด'
+    ? activeDialog.roomActivity
+      ? 'มีข้อมูลใหม่จากอีกแท็บ ร่างนี้ยังใช้ชุดผลตอนเปิด ดาวน์โหลดร่างนี้ได้ตามเดิม'
+      : 'มีข้อมูลใหม่จากอีกแท็บ เก็บข้อความที่กรอกก่อนปิด แล้วเปลี่ยนหน้าเพื่อรับข้อมูลล่าสุด'
     : snapshot.mode === 'ready'
       ? 'มีข้อมูลใหม่จากอีกแท็บ เปลี่ยนหน้าในเมนูหรือโหลดหน้าใหม่เพื่อดูข้อมูลล่าสุด'
       : 'มีข้อมูลใหม่จากอีกแท็บ เก็บข้อมูลชั่วคราวที่ต้องการไว้ก่อนโหลดหน้าใหม่';
@@ -9665,7 +13967,7 @@ async function requestPractice(options, trigger) {
   if (!practiceItems(state,DEMO_STUDENT,options).length) throw Error('ยังไม่มีโจทย์ที่เข้าเงื่อนไขของชุดฝึกนี้');
   const current = currentSession(state,DEMO_STUDENT);
   if (!current) return beginPractice(options);
-  if ((current.mode ?? 'daily') === options.mode && ['clo','skillLevel','questionId'].every(field =>
+  if ((current.mode ?? 'daily') === options.mode && (!options.revisionId || current.items[0].revisionId === options.revisionId) && ['clo','skillLevel','questionId'].every(field =>
     (current[field] ?? '') === (options[field] ?? ''))) {
     go('student','practice');
     return;
@@ -9702,6 +14004,54 @@ function download(body,type,filename) {
   setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 
+function openPrint(report) {
+  document.querySelector('#print-output')?.remove();
+  const output = document.createElement('div');
+  output.id = 'print-output';
+  output.innerHTML = report;
+  document.body.append(output);
+  window.print();
+}
+
+window.addEventListener('afterprint',() => document.querySelector('#print-output')?.remove());
+
+function clearDataPreview(status = '') {
+  dataRequest++;
+  dataPreview = null;
+  dataStatus = status;
+}
+
+async function selectBackup(file) {
+  clearDataPreview(file ? 'กำลังตรวจไฟล์สำรอง' : '');
+  render();
+  if (!file || snapshot.mode !== 'ready') return;
+  const request = dataRequest;
+  const expected = {raw:snapshot.raw,generation:snapshot.generation};
+  try {
+    const incoming = await readBackupFile(file);
+    if (request !== dataRequest) return;
+    dataPreview = {state:incoming,name:file.name,expected};
+    dataStatus = 'ตรวจไฟล์แล้ว กรุณาตรวจจำนวนรายการก่อนกู้คืน';
+    render();
+    document.querySelector('#data-preview-heading')?.focus();
+  } catch (error) {
+    if (request !== dataRequest) return;
+    dataStatus = error.message;
+    render();
+    document.querySelector('#data-file')?.focus();
+  }
+}
+
+function resetWorkspaces() {
+  planner.reset();
+  rooms.reset();
+  filters = emptyFilters();
+  itemView = itemFilters();
+  skillFilters = {};
+  attemptFilters = emptyAttemptFilters();
+  learnerSearch = '';
+}
+
 function confirmation(title, description, label, action, trigger, extra = '') {
   showDialog(title,'<p class="muted">' + esc(description) + '</p><div class="actions">' + extra +
     button('ยกเลิก','close','btn quiet') + button(label,action,action === 'confirm-reset' ? 'btn danger' : 'btn primary') + '</div>',trigger);
@@ -9722,9 +14072,18 @@ async function execute(action,target) {
   const origin = location.hash;
   const id = target.dataset.id;
   const question = id && state.questions.find(item => item.id === id);
+  if (route.page === 'rooms' && rooms.handlesAction(action)) return rooms.action(action,target);
   if (route.page === 'plan' && planner.action(action,target)) return;
   switch (action) {
     case 'close': closeDialog(); return;
+    case 'room-activity-select': {
+      const text = activeDialog?.roomActivity && activeDialog.dialog.querySelector('#room-activity-text');
+      if (text?.value) {
+        text.focus();
+        text.select();
+      }
+      return;
+    }
     case 'plan-source':
       closeDialog();
       go('faculty','plan',id + '/questions');
@@ -9732,6 +14091,59 @@ async function execute(action,target) {
     case 'resume': closeDialog(); go('student','practice'); return;
     case 'start': return requestPractice({mode:'daily'},target);
     case 'start-clo': return requestPractice({mode:'clo',clo:id},target);
+    case 'bookmark': {
+      if (route.role !== 'student' || !['practice','journey'].includes(route.page)) return;
+      const [questionId,revisionId] = id.split(':');
+      const {result,saved} = await mutate(draft => ({marked:toggleSavedQuestion(draft,{questionId,revisionId})}),{requireSpace:'พื้นที่เบราว์เซอร์ไม่พอสำหรับบันทึกข้อทบทวน ข้อมูลเดิมยังอยู่'});
+      if (origin !== location.hash) return;
+      if (route.page === 'journey') {
+        const inside = target.closest('#saved-questions');
+        document.querySelector('#saved-questions').innerHTML = savedList(state);
+        if (inside) document.querySelector('#saved-heading')?.focus();
+      }
+      for (const control of document.querySelectorAll('[data-action="bookmark"]')) {
+        if (control.dataset.id !== id) continue;
+        control.setAttribute('aria-pressed',String(result.marked));
+        control.querySelector('span').textContent = savedLabel(result.marked);
+      }
+      message(result.marked ? (saved ? 'บันทึกข้อไว้ทบทวนแล้ว' : 'บันทึกข้อไว้ในแท็บนี้ชั่วคราว') : 'นำข้อออกจากรายการแล้ว');
+      return;
+    }
+    case 'open-saved':
+      if (route.role === 'student') go('student','journey','',false,'#saved-heading');
+      return;
+    case 'next-review':
+      if (route.role === 'student') return requestPractice({mode:'review'},target);
+      return;
+    case 'retry-exact': {
+      if (route.role !== 'student') return;
+      const [questionId,revisionId] = id.split(':');
+      return requestPractice({mode:'retry',questionId,revisionId},target);
+    }
+    case 'item-bank':
+      if (route.page === 'items' && question) {
+        filters = {...emptyFilters(),search:id,status:'approved'};
+        go('faculty','bank');
+      }
+      return;
+    case 'item-room':
+      if (route.page === 'items') {
+        const [questionId,revisionId] = id.split(':');
+        rooms.prefill(questionId,revisionId);
+        go('faculty','rooms','new');
+      }
+      return;
+    case 'item-csv':
+      if (route.page === 'items') download(itemsCsv(filteredItems(state,itemView),itemView),'text/csv;charset=utf-8','MasteryOS-item-analysis.csv');
+      return;
+    case 'print-report':
+      if (route.role === 'faculty' && ['overview','analytics','items','learners'].includes(route.page) &&
+        (route.page !== 'learners' || state.students.some(student => student.id === route.id))) {
+        openPrint(demoPrint(state,{page:route.page,person:route.page === 'learners' ? route.id : '',
+          filters:route.page === 'items' ? itemView : undefined,
+          skillScope:['learners','analytics'].includes(route.page) ? skillFilters : {}}));
+      }
+      return;
     case 'retry-question':
       if (route.role === 'student') return requestPractice({mode:'retry',questionId:id},target);
       return;
@@ -9782,18 +14194,60 @@ async function execute(action,target) {
     case 'csv':
       download(exportCsv(state),'text/csv;charset=utf-8','masteryos-simulated-data.csv');
       return;
+    case 'data-export':
+      if (route.page === 'data') download(backupText(state,snapshot.generation),'application/json','MasteryOS-backup.json');
+      return;
+    case 'data-download-previous':
+      if (route.page === 'data' && snapshot.previous) download(backupText(snapshot.previous.state,snapshot.previous.generation),
+        'application/json','MasteryOS-before-replacement.json');
+      return;
+    case 'data-cancel':
+      if (route.page === 'data') {
+        clearDataPreview('ยกเลิกการกู้คืนแล้ว');
+        render();
+        document.querySelector('#data-file')?.focus();
+      }
+      return;
+    case 'data-previous':
+      if (route.page === 'data' && snapshot.mode === 'ready' && snapshot.previous) {
+        const {raw,generation,previous} = snapshot;
+        dataPreview = {state:readBackup(backupText(previous.state,previous.generation)),
+          name:'สำเนาก่อนการแทนที่ครั้งล่าสุด',expected:{raw,generation}};
+        dataStatus = '';
+        render();
+        document.querySelector('#data-preview-heading')?.focus();
+      }
+      return;
+    case 'data-restore':
+      if (route.page === 'data' && dataPreview) {
+        const {state:restore,expected} = dataPreview;
+        try {
+          const result = await mutate(() => true,{restore,expected});
+          resetWorkspaces();
+          clearDataPreview('กู้คืนข้อมูลแล้ว');
+          finishChange(result,'กู้คืนข้อมูลทั้งหมดแล้ว','',origin);
+        } catch (error) {
+          clearDataPreview(error.message);
+          if (route.page === 'data') {
+            render();
+            document.querySelector('#data-file')?.focus();
+          }
+        }
+      }
+      return;
     case 'backup':
       try { download(store.backup(snapshot),'application/json','masteryos-demo-backup.json'); }
       catch { throw Error('ไม่มีข้อมูลสำรองที่อ่านได้'); }
       return;
     case 'reset':
       confirmation('คืนค่าข้อมูลจำลองหรือไม่?', 'ผลการฝึกและข้อสอบในเบราว์เซอร์จะกลับเป็นข้อมูลตั้งต้น ระบบจะเก็บสำเนาข้อมูลปัจจุบันไว้ก่อนคืนค่า',
-        'คืนค่าข้อมูลจำลอง','confirm-reset',target,button('ดาวน์โหลดข้อมูลสำรอง JSON','backup','btn secondary','download'));
+        'คืนค่าข้อมูลจำลอง','confirm-reset',target,button('ดาวน์โหลดข้อมูลสำรอง JSON','backup','btn secondary','download') +
+          '<a class="btn quiet" href="#faculty/data">เปิดศูนย์ข้อมูล</a>');
       return;
     case 'confirm-reset': {
       const result = await mutate(() => true,{reset:true});
-      planner.reset();
-      filters = emptyFilters();
+      resetWorkspaces();
+      clearDataPreview();
       finishChange(result,'คืนค่าข้อมูลจำลองแล้ว','',origin);
       return;
     }
@@ -9885,6 +14339,14 @@ document.addEventListener('click', async event => {
   finally { target.disabled = false; }
 });
 
+function updateItemFilters(target) {
+  if (route.page !== 'items') return;
+  const field = {'item-search':'search','item-clo':'clo','item-skill':'skillLevel','item-person':'person','item-missed':'missed'}[target.id];
+  if (!field) return;
+  itemView[field] = target.value;
+  document.querySelector('#item-results').innerHTML = itemResults(state,itemView);
+}
+
 function updateBank(event) {
   const field = { 'bank-search':'search','bank-clo':'clo','bank-status':'status','bank-skill':'skillLevel' }[event.target.id];
   if (!field) return;
@@ -9929,12 +14391,31 @@ function renderSkillResults() {
 }
 
 document.addEventListener('input', event => {
+  const {form,name} = event.target;
+  if (activeDialog?.roomActivity && form?.dataset.form === 'room-activity-download' &&
+      form.closest('dialog') === activeDialog.dialog && (name === 'activity' || name === 'followup')) {
+    const copy = form.querySelector('#room-activity-copy');
+    if (!copy.hidden) {
+      copy.hidden = true;
+      form.querySelector('#room-activity-text').value = '';
+      form.querySelector('#room-activity-status').textContent = 'แก้ไขร่างแล้ว กดยืนยันอีกครั้งเพื่อสร้างข้อความฉบับล่าสุด';
+    }
+    return;
+  }
+  if (route.page === 'rooms') rooms.input(event.target);
   if (event.target.id === 'bank-search') updateBank(event);
+  if (event.target.id === 'item-search') updateItemFilters(event.target);
   if (event.target.id === 'learner-search') updateLearners(event.target.value);
   if (route.page === 'plan') planner.input(event.target);
 });
 document.addEventListener('change', async event => {
+  if (route.page === 'data' && event.target.id === 'data-file') return selectBackup(event.target.files[0]);
+  if (route.page === 'rooms') {
+    try { await rooms.change(event.target); } catch (error) { showError(error); }
+    return;
+  }
   updateSkillPanel(event.target);
+  if (event.target.id !== 'item-search') updateItemFilters(event.target);
   if (event.target.id === 'plan-file-input' && route.page === 'plan') {
     const file = event.target.files[0];
     if (file) event.target.value = '';
@@ -9970,6 +14451,27 @@ document.addEventListener('submit', async event => {
   const value = name => String(data.get(name) ?? '');
   const index = name => value(name) === '' ? -1 : Number(value(name));
   try {
+    if (operation === 'room-activity-download') {
+      const draft = activeDialog?.roomActivity;
+      if (!draft || route.role !== 'faculty' || route.page !== 'rooms' || route.id !== draft.roomId ||
+          form.closest('dialog') !== activeDialog.dialog) return;
+      const text = roomActivityText(draft,value('activity'),value('followup'));
+      const copyText = form.querySelector('#room-activity-text');
+      const status = form.querySelector('#room-activity-status');
+      copyText.value = text;
+      form.querySelector('#room-activity-copy').hidden = false;
+      status.textContent = '';
+      download(text,'text/plain;charset=utf-8','MasteryOS-activity-' + draft.roomId + '.txt');
+      status.textContent = 'ขอดาวน์โหลดแล้ว ตรวจดูไฟล์ในเบราว์เซอร์ก่อนปิดร่าง';
+      copyText.focus();
+      return;
+    }
+    if (route.page === 'rooms' && rooms.handlesForm(operation)) {
+      if (event.submitter) event.submitter.disabled = true;
+      try { await rooms.submit(operation,form,value); }
+      finally { if (event.submitter) event.submitter.disabled = false; }
+      return;
+    }
     if (route.page === 'plan' && planner.handlesForm(operation)) {
       if (event.submitter) event.submitter.disabled = true;
       try { await planner.submit(operation,value,data,event.submitter); }
@@ -10032,7 +14534,8 @@ document.addEventListener('submit', async event => {
     }
   } catch (error) {
     showError(error,field);
-    if ((operation === 'editor' || operation === 'skill-practice' || planner.handlesForm(operation)) && field?.isConnected) field.focus();
+    if ((operation === 'editor' || operation === 'skill-practice' || operation === 'room-activity-download' ||
+      planner.handlesForm(operation) || rooms.handlesForm(operation)) && field?.isConnected) field.focus();
   }
 });
 
