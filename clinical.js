@@ -10468,6 +10468,7 @@ return { roomQrGeometry, roomQrDetails };
 })();
 // pair-protocol.js
 const part27 = (()=>{
+const { sensitive } = part3;
 
 const pairFields = Object.freeze(['dx','investigation','treatment']);
 const pairReasonLimit = 600;
@@ -10488,15 +10489,15 @@ async function pairDigest(text) {
   return Array.from(new Uint8Array(out),value => value.toString(16).padStart(2,'0')).join('').toUpperCase();
 }
 
-function pairCaseFingerprint(c) {
+function pairCaseFingerprint(c,scope='') {
   return pairDigest(JSON.stringify([
-    c.id,c.title,c.setting,c.patient,c.opening,c.urgent,c.alert,c.safety,c.source,
+    ...(scope?['classroom',scope]:[]),c.id,c.title,c.setting,c.patient,c.opening,c.urgent,c.alert,c.safety,c.source,
     c.history,c.exam,c.dx,c.investigation,c.treatment,c.evidence,c.attending
   ]));
 }
 
 function pairContainsPrivateText(text) {
-  return /[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[\s-]?){9,}/i.test(text);
+  return sensitive(text)||/[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[\s-]?){9,}/i.test(text);
 }
 
 function pairAnswer(c,raw) {
@@ -10534,7 +10535,7 @@ const pairWaitMs = 25000;
 const pairApproveMs = 90000;
 const pairPeerOptions = {secure:true,debug:0,config:{iceServers:[{urls:'stun:stun.l.google.com:19302'}]}};
 
-function createPairSession({c,role,invite,onChange,save,isCurrent,
+function createPairSession({c,role,invite,scope='',onChange,save,isCurrent,
   peerFactory = (id,config) => new globalThis.Peer(id,config)}) {
   const host = role === 'host';
   const state = {phase:'idle',invite,match:'',request:0,listening:false,approved:false,locked:false,locking:false,otherLocked:false,
@@ -10722,7 +10723,7 @@ function createPairSession({c,role,invite,onChange,save,isCurrent,
     const opened = () => {
       if (!linked(conn)) return;
       if (!host && !emit('hello',{caseId:c.id,hash:caseHash,token:guestSecret})) return;
-      watchTime(pairWaitMs,() => disconnect('ไม่ได้รับการตอบกลับ ตรวจลิงก์และเวอร์ชันเคส แล้วลองใหม่'));
+      watchTime(pairWaitMs,() => disconnect('ไม่ได้รับการตอบกลับ ตรวจลิงก์ ห้องเรียน และเวอร์ชันเคส แล้วลองใหม่'));
     };
     conn.on('open',opened);
     conn.on('data',data => {
@@ -10752,7 +10753,7 @@ function createPairSession({c,role,invite,onChange,save,isCurrent,
     state.error = '';
     changed();
     try {
-      caseHash ??= await pairCaseFingerprint(c);
+      caseHash ??= await pairCaseFingerprint(c,scope);
       if (!watching() || run !== serial) return false;
       if (host) {
         state.invite ||= pairRandom(10);
@@ -10871,20 +10872,23 @@ const { esc, href, icon, portrait, skillName } = part6;
 const pairLabels = {dx:'การวินิจฉัยที่คุณเลือก',investigation:'การตรวจที่คุณเลือก',treatment:'แผนดูแลที่คุณเลือก'};
 
 function pairRoute(ctx) {
-  const [page,id,code] = ctx.parts;
-  if (page !== 'pair' || ctx.parts.length < 2 || ctx.parts.length > 3) return null;
+  const [page,id,code,room] = ctx.parts;
+  if (page !== 'pair' || ctx.parts.length < 2 || ctx.parts.length > 4) return null;
   const c = ctx.byId(id);
-  if (!c || (ctx.parts.length === 3 && !pairHex(code?.toUpperCase(),20))) return null;
+  if (!c || (ctx.parts.length >= 3 && !pairHex(code?.toUpperCase(),20)) ||
+      (ctx.parts.length === 4 && !pairHex(room?.toUpperCase(),20))) return null;
   const invite = code?.toUpperCase() ?? '';
-  return {c,invite,role:invite ? 'guest' : 'host',key:c.id + '/' + invite};
+  const current = ctx.classroom?.id||'';
+  const scope = invite ? room?.toUpperCase()||'' : current;
+  return {c,invite,scope,requiresSwitch:scope!==current,role:invite ? 'guest' : 'host',key:c.id + '/' + invite + '/' + scope};
 }
 
-function pairHash(c,code = '') {
-  return 'pair/' + encodeURIComponent(c.id) + (code ? '/' + code : '');
+function pairHash(c,code = '',scope = '') {
+  return 'pair/' + encodeURIComponent(c.id) + (code ? '/' + code + (scope ? '/' + scope : '') : '');
 }
 
-function pairInviteAddress(c,code) {
-  const hash = '#' + pairHash(c,code);
+function pairInviteAddress(c,code,scope) {
+  const hash = '#' + pairHash(c,code,scope);
   if (typeof location === 'undefined' || !['https:','http:'].includes(location.protocol)) return hash;
   const url = new URL(location.href);
   url.search = '';
@@ -10897,6 +10901,7 @@ function pairConsent(route) {
   return `<section class="pair-entry">
     <h2>${host ? 'เปิดวงอภิปรายกับเพื่อน' : 'ตอบรับคำเชิญจากเพื่อน'}</h2>
     <p>ทั้งสองคนเห็นเคสเดียวกันและล็อกคำตอบก่อนเปิดผลเปรียบเทียบ เจ้าของห้องเป็น A เพื่อนที่รับเชิญเป็น B · คุณคือ ${host?'A':'B'}</p>
+    ${route.scope?`<p class="notice">จับคู่กับเพื่อนที่อยู่ห้องเรียนเดียวกัน · รหัสท้าย ${route.scope.slice(-5)} ลิงก์คู่มีรหัสห้อง โปรดส่งเฉพาะเพื่อนในห้องนี้</p>`:''}
     <p class="small muted">ถ้าคุณอยู่ในห้องสด อาจารย์จะได้รับเฉพาะคำตอบของคุณตามการตั้งค่าห้อง รอบนี้แยกจากคะแนนการฝึกเดี่ยว</p>
     <details class="pair-privacy"><summary>เครือข่ายและข้อมูลที่ใช้</summary>
       <p>PeerJS Cloud ใช้รหัสชั่วคราวเพื่อจับคู่เบราว์เซอร์ และ Google STUN ช่วยสร้างช่องทาง WebRTC ผู้ให้บริการและเพื่อนอาจเห็นข้อมูลการเชื่อมต่อ เช่น IP</p>
@@ -10915,7 +10920,7 @@ function pairConsent(route) {
 }
 
 function pairInviteQr(route,state) {
-  const info=roomQrGeometry(pairInviteAddress(route.c,state.invite));
+  const info=roomQrGeometry(pairInviteAddress(route.c,state.invite,route.scope));
   if(!info)return '';
   return `<svg id="pair-qr" width="208" height="208" style="max-width:100%;height:auto;display:block" role="img" aria-label="คิวอาร์โค้ดสำหรับเพื่อนเข้าคู่อภิปราย" viewBox="0 0 ${info.size} ${info.size}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#102c40" d="${info.path}"/></svg>`;
 }
@@ -10927,7 +10932,7 @@ function pairLobby(route,state) {
       `<h2>ส่งคำเชิญให้เพื่อนหนึ่งคน</h2>
       ${pairInviteQr(route,state)}
       <div class="pair-invite"><label for="pair-invite-link">ลิงก์เชิญ</label>
-      <input id="pair-invite-link" value="${esc(pairInviteAddress(route.c,state.invite))}" readonly>
+      <input id="pair-invite-link" value="${esc(pairInviteAddress(route.c,state.invite,route.scope))}" readonly>
       <button type="button" class="btn alt" data-act="pair-copy" data-field="link">${icon('clipboard',18)} คัดลอกลิงก์</button>
       <label for="pair-invite-code">รหัสเชิญสำหรับเคสนี้</label>
       <input id="pair-invite-code" value="${esc(state.invite.match(/.{1,5}/g).join(' '))}" readonly>
@@ -11006,6 +11011,17 @@ function pairView(ctx) {
   const route = pairRoute(ctx);
   if (!route) return `<section class="wrap page pair-shell"><h1>ยังเปิดวงอภิปรายนี้ไม่ได้</h1>
     <p>ตรวจเคสและรหัสเชิญกับเพื่อน แล้วเปิดลิงก์อีกครั้ง</p><a class="btn" href="${href('sim')}">กลับศูนย์ฝึกสถานการณ์</a></section>`;
+  if (route.requiresSwitch) {
+    const room=route.scope&&ctx.rooms?.record(route.scope);
+    const missing=route.scope&&!room;
+    const busy=ctx.live?.state?.status&&ctx.live.state.status!=='off';
+    return `<section class="wrap page stack pair-shell"><h1>ตรวจห้องก่อนอภิปราย</h1>
+      <p>${missing?'ยังไม่มีห้องรหัสท้าย '+route.scope.slice(-5)+' ในเบราว์เซอร์นี้ กรุณาเข้าห้องจากคำเชิญของอาจารย์ก่อน แล้วเปิดลิงก์อภิปรายอีกครั้ง':'คำเชิญนี้อยู่ใน'+(room?'ห้อง '+esc(room.name)+' · '+esc(room.teacher)+' · '+room.id.slice(-5):'พื้นที่ฝึกส่วนตัว')}</p>
+      <p>ยังไม่ได้เชื่อมต่อหรือบันทึกผลลงในห้องปัจจุบัน</p>
+      ${busy?'<p class="notice warn">ปิดห้องสดเดิมก่อนสลับ แล้วเปิดคำเชิญอีกครั้ง <a href="#live">จัดการห้องสด</a></p>':''}
+      <div class="actions">${!missing&&!busy?'<button class="btn" data-act="pair-switch">สลับไปยังพื้นที่ของคำเชิญ</button>':''}<a class="btn alt" href="#classes">ห้องเรียนของฉัน</a></div>
+      </section>`;
+  }
   const entry = ctx.state.pair?.key === route.key ? ctx.state.pair : null;
   const state = entry?.session.state;
   return `<section class="wrap page pair-shell">
@@ -11069,7 +11085,7 @@ function pairLeave(ctx) {
 function pairStart(ctx,route) {
   const entry = {key:route.key,id:ctx.uid(),profileId:ctx.profile.id,profileCreated:ctx.profile.created,
     at:null,session:null,confirm:false,error:''};
-  entry.session = createPairSession({c:route.c,role:route.role,invite:route.invite,
+  entry.session = createPairSession({c:route.c,role:route.role,invite:route.invite,scope:route.scope,
     isCurrent:() => ctx.state.pair === entry && pairRoute(ctx)?.key === entry.key,
     onChange:() => pairNotify(ctx),save:(answer,partner) => pairSave(ctx,entry,route,answer,partner)});
   ctx.state.pair = entry;
@@ -11111,12 +11127,20 @@ function pairAction(ctx,act,el,event) {
   if (!act.startsWith('pair-') || ctx.parts[0] !== 'pair') return false;
   const route = pairRoute(ctx);
   if (!route) return false;
+  if (route.requiresSwitch) {
+    if (act==='pair-switch'&&ctx.live?.state.status==='off'&&(!route.scope||ctx.rooms?.record(route.scope))) {
+      if (route.scope&&ctx.rooms.record(route.scope).archived)ctx.rooms.archive(route.scope,false);
+      ctx.useClass(route.scope);
+      ctx.render({top:true});
+    }
+    return true;
+  }
   if (ctx.state.pair && ctx.state.pair.key !== route.key) pairLeave(ctx);
   const entry = ctx.state.pair;
   const field = name => el.elements?.namedItem(name);
   if (act === 'pair-join-code' && !entry && route.role === 'host') {
     const code = field('code')?.value?.replace(/[\s-]/g,'').toUpperCase();
-    if (pairHex(code,20)) ctx.go(pairHash(route.c,code));
+    if (pairHex(code,20)) ctx.go(pairHash(route.c,code,route.scope));
     else ctx.say('กรอกรหัสเชิญ 20 ตัวจากเพื่อนแล้วลองอีกครั้ง');
     return true;
   }
@@ -11147,7 +11171,7 @@ function pairAction(ctx,act,el,event) {
       if (state.locked || state.locking || !state.approved || (route.c.urgent && !state.activated)) break;
       if (field('reason')) state.draft.reason = field('reason').value;
       if (!pairAnswer(route.c,state.draft)) {
-        entry.error = pairContainsPrivateText(state.draft.reason) ? 'ลบข้อมูลติดต่อหรือเลขระบุตัวบุคคลก่อนล็อก' :
+        entry.error = pairContainsPrivateText(state.draft.reason) ? 'ใช้เฉพาะเคสสมมติ ลบข้อมูลติดต่อ รหัสส่วนตัว หรือขนาดยาก่อนล็อก' :
           'ตรวจตัวเลือกทุกหมวด เลือกหลักฐาน 2 ข้อ และเขียนเหตุผลก่อนล็อกคำตอบ';
         ctx.render({focus:'pair-status'});
       } else {
@@ -13657,6 +13681,7 @@ function routeStage(){
     const step=ctx.draft.step;
     ctx.stage({step:step==='team'?'idle':step==='dossier'?'history':step.startsWith('branch-')?step.slice(7):step,caseId:id,mode:ctx.draft.mode});return;
   }
+  if(route==='pair'&&ctx.parts[2]&&(ctx.parts[3]?.toUpperCase()||'')!==(ctx.classroom?.id||'')){ctx.stage({step:'idle'});return}
   if(route==='pair'){ctx.stage({step:'history',caseId:ctx.byId(id)?.id,mode:'debate'});return}
   if(route==='result'){
     const a=ctx.profile.attempts.find(t=>t.id===id);
