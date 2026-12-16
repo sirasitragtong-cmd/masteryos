@@ -2,22 +2,30 @@
 <html lang="th">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f9fcfb">
-  <meta name="description" content="ทดลองฝึกพื้นฐานเภสัชบำบัดพร้อมคำอธิบาย และลองตรวจข้อสอบในบทบาทอาจารย์ด้วยข้อมูลสมมติ">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#006f69">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="ลองซักประวัติ ตรวจร่างกาย และตัดสินใจจากเคสสมมติ ชวนเพื่อนอภิปราย และทบทวนกับอาจารย์ AI บน MasteryOS">
+  <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
-  <title>MasteryOS · เดโมฝึกเภสัชบำบัด</title>
-  <link rel="icon" href="./cap.svg" type="image/svg+xml">
-  <link rel="preload" href="./Anuphan-thai.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="./Mitr-thai.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./styles.css?v=030fa87b5c">
+  <title>MasteryOS · ห้องฝึกแพทย์</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='17' fill='%23006f69'/%3E%3Cpath d='M25 12H39V25H52V39H39V52H25V39H12V25H25Z' fill='white'/%3E%3C/svg%3E" type="image/svg+xml">
+  <script>if(new URLSearchParams(location.search).get("v")==="4"||/^#(?:student|faculty)(?:\/|$)/.test(location.hash)){location.replace("./pharm.html"+location.search+location.hash)}</script>
+  <link rel="preload" as="font" type="font/woff2" href="./Anuphan-thai.woff2" crossorigin>
+  <link rel="preload" as="font" type="font/woff2" href="./Mitr-thai.woff2" crossorigin>
+  <link rel="stylesheet" href="./clinical.css?v=dea9cc9eace2">
 </head>
 <body>
-  <a class="skip-link" href="#main">ข้ามไปที่เนื้อหาหลัก</a>
-  <div id="tab-update" class="container tab-notice" role="status" hidden></div>
-  <div id="app"></div>
-  <div id="announcements" class="sr-only" role="status" aria-live="polite"></div>
-  <noscript>เปิดใช้งาน JavaScript เพื่อใช้ MasteryOS ในเครื่องนี้</noscript>
-  <script defer src="./app.js?v=2bb15df6ee"></script>
+  <a class="skip sr-only" href="#main">ข้ามไปเนื้อหา</a>
+  <header id="top"></header>
+  <div id="current-live" role="region" aria-label="สถานะห้องสด"></div>
+  <div id="problem" role="status"></div>
+  <main tabindex="-1" id="main">
+    <div class="wrap page loading"><strong>MasteryOS</strong><p>กำลังเตรียมห้องฝึก…</p><noscript>เปิด JavaScript เพื่อใช้ห้องฝึกนี้</noscript></div>
+  </main>
+  <footer id="foot"></footer>
+  <div class="toast" id="announce" role="status" aria-live="polite" aria-atomic="true"></div>
+  <script src="./peers.js?v=953b6d3c3d78" defer></script>
+  <script src="./clinical.js?v=a9782d0322dc" defer></script>
 </body>
 </html>
