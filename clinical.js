@@ -4589,99 +4589,40 @@ function report(cases,profile,analyzeReason,now = Date.now()) {
 
 function group(cases,profiles,analyzeReason,now = Date.now(),threshold = 60) {
   const cutoff = Number.isFinite(threshold) ? Math.min(100,Math.max(0,threshold)) : 60;
-  const cohorts = {sample:[],practice:[]};
+  const reports = [];
   const seen = new Set();
   for (const profile of list(profiles)) {
     if (typeof profile?.id !== 'string' || !profile.id || seen.has(profile.id)) continue;
     seen.add(profile.id);
-    cohorts[/^D0[1-6]$/.test(profile.id) ? 'sample' : 'practice'].push(report(cases,profile,analyzeReason,now));
+    reports.push(report(cases,profile,analyzeReason,now));
   }
-  const heatmap = reports => {
-    const rows = [];
-    const waiting = [];
-    const warnings = [];
-    for (const item of reports) {
-      const id = item.profileId;
-      if (item.overall.n < minimumEvidence.warning) {
-        waiting.push({id,n:item.overall.n});
-        continue;
-      }
-      rows.push({id,coverage:item.coverage,overall:item.overall,skills:item.skills,progress:item.trajectory});
-      for (const skill of skills) {
-        const result = item.skills[skill];
-        if (result.n >= minimumEvidence.warning && result.value < cutoff)
-          warnings.push({id,skill,value:result.value,n:result.n,threshold:cutoff});
-      }
+  const rows = [];
+  const waiting = [];
+  const warnings = [];
+  for (const item of reports) {
+    const id = item.profileId;
+    if (item.overall.n < minimumEvidence.warning) {
+      waiting.push({id,n:item.overall.n});
+      continue;
     }
-    const columns = Object.fromEntries(skills.map(skill => {
-      const eligible = rows.map(row => row.skills[skill]).filter(item => item.n >= minimumEvidence.warning);
-      return [skill,{...metric(eligible.map(item => item.value)),cases:eligible.reduce((sum,item) => sum + item.n,0)}];
-    }));
-    const compared = rows.map(row => row.progress).filter(progress => progress.n > 0);
-    return {rows,waiting,columns,warnings,overall:metric(rows.map(row => row.overall.value)),
-      progress:{...change(compared),casePairs:compared.reduce((sum,item) => sum + item.n,0)}};
-  };
-  return {asOf:now,threshold:cutoff,minimumCases:minimumEvidence.warning,
-    cohorts:{sample:heatmap(cohorts.sample),practice:heatmap(cohorts.practice)}};
+    rows.push({id,coverage:item.coverage,overall:item.overall,skills:item.skills,progress:item.trajectory});
+    for (const skill of skills) {
+      const result = item.skills[skill];
+      if (result.n >= minimumEvidence.warning && result.value < cutoff)
+        warnings.push({id,skill,value:result.value,n:result.n,threshold:cutoff});
+    }
+  }
+  const columns = Object.fromEntries(skills.map(skill => {
+    const eligible = rows.map(row => row.skills[skill]).filter(item => item.n >= minimumEvidence.warning);
+    return [skill,{...metric(eligible.map(item => item.value)),cases:eligible.reduce((sum,item) => sum + item.n,0)}];
+  }));
+  const compared = rows.map(row => row.progress).filter(progress => progress.n > 0);
+  return {asOf:now,threshold:cutoff,minimumCases:minimumEvidence.warning,rows,waiting,columns,warnings,
+    overall:metric(rows.map(row => row.overall.value)),
+    progress:{...change(compared),casePairs:compared.reduce((sum,item) => sum + item.n,0)}};
 }
 
-function seedProfiles(cases,now = Date.now()) {
-  const catalog = list(cases);
-  const today = dayOf(now);
-  const at = (days,minutes) => Math.max(0,Math.min(now,dayStart(today - days) + minutes * 60_000));
-  return Array.from({length:6},(_,index) => {
-    const id = 'D0' + (index + 1);
-    const profile = {id,created:at(100,0),attempts:[],reviews:[],goals:[],notes:[],mentor:[]};
-    const attempt = (c,days,quality) => {
-      const order = profile.attempts.length + 1;
-      const good = quality >= 2;
-      const observations = key => {
-        const chosen = c[key].filter(item => item.key);
-        const count=good ? chosen.length : Math.min(chosen.length,quality+((order+index+(key==='exam'?1:0))%3===0?1:0));
-        return chosen.slice(0,count).map(item => item.id);
-      };
-      const picked = (key,correct) => c[key].find(item => item.ok === correct)?.id ?? c[key][0]?.id;
-      profile.attempts.push({id:id + '-a' + order,caseId:c.id,at:at(days,600 + order),mode:order % 2 ? 'patient' : 'silent',
-        history:observations('history'),exam:observations('exam'),dx:picked('dx',good||(quality===1&&order%2===1)),
-        investigation:picked('investigation',quality >= 1 || (index===1&&order%3===0)),treatment:picked('treatment',good || (quality===1&&order%3===2)),
-        ...(c.urgent?{activated:true}:{}),
-        evidence:good ? c.evidence.filter(item => item.ok).map(item => item.id)
-          : [...c.evidence.filter(item => item.ok).slice(0,1),...c.evidence.filter(item => !item.ok).slice(0,1)].map(item => item.id),
-        reason:good ? (c.attending.answer||c.attending.points.map(point=>point.words[0]).filter(Boolean).join(' '))
-          : quality===1 ? 'ให้ความสำคัญกับ'+(c.attending.points[0]?.words[0]||'ข้อมูลจากประวัติ')+' แต่ยังอธิบายทางเลือกอื่นไม่ครบ'
-          : 'ยังตัดสินจากอาการหลัก อยากกลับไปทบทวนหลักฐานเพิ่มเติม',
-        confidence:index === 3 ? 3 : good ? 2 : 1});
-    };
-    const quiz = (c,days,correct) => {
-      for (const [questionIndex,question] of c.review.entries()) {
-        const order = profile.reviews.length + 1;
-        profile.reviews.push({id:id + '-q' + order,caseId:c.id,at:at(days,720 + order),
-          index:questionIndex,choice:correct ? question.correct : (question.correct + 1) % question.options.length});
-      }
-    };
-    if (index === 4 || !catalog.length) return profile;
-    const chosen = catalog.slice(0,index === 2 ? 1 : [9,7,1,6,0,12][index]);
-    for (const [i,c] of chosen.entries()) {
-      const midpoint = Math.ceil(chosen.length / 2);
-      const quality = index === 0 ? (i < midpoint ? 1 : 2)
-        : index === 1 ? (i < midpoint ? 2 : 0) : index === 3 ? i % 2 : 2;
-      attempt(c,(index === 5 ? 90 : 32) - i * 2,quality);
-    }
-    const firstCase = chosen[0];
-    if (index === 0) {
-      attempt(firstCase,3,2);
-      quiz(firstCase,2,false);
-      quiz(firstCase,1,true);
-    } else if (index === 1 || index === 3) {
-      attempt(firstCase,1,0);
-    } else if (index === 5) {
-      for (const days of [89,86,79,65,35]) quiz(firstCase,days,true);
-    }
-    return profile;
-  });
-}
-
-return { skills, spacingDays, minimumEvidence, evaluate, learningReviewDate, learningReviewSession, report, group, seedProfiles };
+return { skills, spacingDays, minimumEvidence, evaluate, learningReviewDate, learningReviewSession, report, group };
 })();
 // med-vectors.js
 const part5 = (()=>{
@@ -5292,7 +5233,7 @@ function uid() {
   return [...crypto.getRandomValues(new Uint8Array(12))].map(x=>x.toString(16).padStart(2,'0')).join('').toUpperCase();
 }
 function newProfile() {return {id:'M-'+uid().slice(0,8),created:Date.now(),attempts:[],reviews:[],goals:[],notes:[],mentor:[]};}
-function newFaculty(){return {threshold:60,learners:[],examples:{}}}
+function newFaculty(){return {threshold:60,learners:[]}}
 function cleanParticipant(p) {
   const item=cleanProfile(p,false);
   item.notes=list(p.notes||[],600,cleanNote,x=>x.id);
@@ -5303,12 +5244,7 @@ function cleanFaculty(input) {
   const threshold=input.threshold;
   assert(Number.isInteger(threshold)&&threshold>=0&&threshold<=100);
   const learners=list(input.learners,150,cleanParticipant,x=>x.id);
-  const examples={};
-  for(const [id,notes] of Object.entries(object(input.examples))){
-    assert(/^D0[1-6]$/.test(id));
-    examples[id]=list(notes,80,cleanNote,x=>x.id);
-  }
-  return {threshold,learners,examples};
+  return {threshold,learners}; // Files from before 2026-12 also carry notes on sample learners; those are dropped.
 }
 function shareResults(profile,after=null){
   const allowed=(arr)=>after?arr.filter(a=>!after.has(a.id)):arr;
@@ -5654,11 +5590,64 @@ function simStage(draft) {
 
 return { simModes, simTextLimit, simSequence, makeSimDraft, sanitizeSimDraft, revisitSimBranch, askInSim, revealInSim, editSim, advanceSim, simAttempt, simStage };
 })();
+// access.js
+const part11 = (()=>{
+
+// Codes separate the student room from the teacher room. There is no account server, so this is role separation, not identity proof.
+const alphabet='23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+const rounds=60000;
+const seatLimit=120;
+// Two devices that use one code must describe the same learner, so the start date is fixed as well.
+const seatCreated=1767225600000;
+const cleanCode=s=>String(s??'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+function showCode(s){
+  const code=cleanCode(s);
+  return code.length===6?code.slice(0,3)+'-'+code.slice(3):code.replace(/(.{4})(?=.)/g,'$1-');
+}
+function makeCode(n=6){
+  let out='';
+  while(out.length<n)for(const b of crypto.getRandomValues(new Uint8Array(n)))if(b<248&&out.length<n)out+=alphabet[b%31];
+  return out;
+}
+async function derive(code,purpose,classId,size){
+  if(!globalThis.crypto?.subtle)throw Error('เบราว์เซอร์นี้ตรวจรหัสไม่ได้ เปิดเว็บผ่าน https หรือใช้ Chrome, Edge, Safari รุ่นล่าสุด');
+  const bytes=new TextEncoder();
+  const key=await crypto.subtle.importKey('raw',bytes.encode(cleanCode(code)),'PBKDF2',false,['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:bytes.encode('masteryos|'+purpose+'|'+classId),iterations:rounds},key,size*8));
+}
+const b64=bytes=>btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+async function seatKey(code,classId){
+  const bits=await derive(code,'seat',classId,7);
+  return {tag:b64(bits.slice(0,3)),id:'M-'+[...bits.slice(3)].map(x=>x.toString(16).padStart(2,'0')).join('').toUpperCase()};
+}
+async function teacherHash(code,classId){return b64(await derive(code,'teacher',classId,24))}
+async function makeSeats(count,classId,courses,used=[],fixed=null){
+  const start=used.reduce((n,s)=>Math.max(n,s.no),0);
+  if(!Number.isInteger(count)||count<1||start+count>seatLimit)throw Error('ออกรหัสได้รวมไม่เกิน '+seatLimit+' คนต่อห้อง');
+  const tags=new Set(used.map(s=>s.tag)),ids=new Set(used.map(s=>s.id)),out=[];
+  const build=async i=>{
+    const code=cleanCode(fixed?.[i]||makeCode());
+    return {no:0,code,label:'',...await seatKey(code,classId),courses:[...courses],off:false};
+  };
+  while(out.length<count){
+    const batch=await Promise.all(Array.from({length:Math.min(12,count-out.length)},(_,i)=>build(out.length+i)));
+    for(const seat of batch)if(!tags.has(seat.tag)&&!ids.has(seat.id)){
+      tags.add(seat.tag);ids.add(seat.id);seat.no=start+out.length+1;out.push(seat);
+    }
+  }
+  return out;
+}
+const thaiTyped=s=>/[\u0E00-\u0E7F]/.test(String(s??''));
+
+return { seatLimit, seatCreated, cleanCode, showCode, makeCode, seatKey, teacherHash, makeSeats, thaiTyped };
+})();
 // storage.js
 const part9 = (()=>{
 const { uid, cleanProfile, cleanFaculty, newProfile, newFaculty, fileVersion, checkVersion, parseData } = part7;
 const { findCase } = part1;
 const { sanitizeSimDraft } = part10;
+const { seatCreated } = part11;
+
 
 
 
@@ -5682,10 +5671,11 @@ function facultyCopy(coach){
 }
 function cleanFacultyCopy(doc) {checkVersion(doc,'faculty');return cleanFaculty(doc.faculty);}
 
-function openStorage(disk,scope=''){
-  if(scope&&!/^[A-F0-9]{20}$/.test(scope))throw Error('รหัสห้องไม่ถูกต้อง');
-  const suffix=scope?'-in-'+scope:'';
-  const keys={personal:'mos-clinical-5-personal'+suffix,faculty:'mos-clinical-5-faculty'+suffix};
+// With an owner, the space belongs to one learner code and never opens the teacher's results.
+function openStorage(disk,scope='',owner=''){
+  if(scope&&!/^[A-F0-9]{20}$/.test(scope)||owner&&(!scope||!/^M-[A-F0-9]{8}$/.test(owner)))throw Error('รหัสห้องไม่ถูกต้อง');
+  const suffix=(scope?'-in-'+scope:'')+(owner?'-'+owner:'');
+  const keys={personal:'mos-clinical-5-personal'+suffix,...(owner?{}:{faculty:'mos-clinical-5-faculty'+suffix})};
   const blocks={},fallback={personal:false,faculty:false},issues={personal:'',faculty:''},localUndo={};
   let stale=false;
   function memory(type){
@@ -5707,11 +5697,12 @@ function openStorage(disk,scope=''){
       }
     }
     if(another)return null;
-    return {rev:null,doc:type==='personal'?personalCopy(newProfile(),null):facultyCopy(newFaculty())};
+    return {rev:null,doc:type==='personal'?personalCopy(owner?{...newProfile(),id:owner,created:seatCreated}:newProfile(),null):facultyCopy(newFaculty())};
   }
   function validate(type,x){
     if(type==='personal'){
       const {profile,draft}=cleanPersonal(x);
+      if(owner&&(profile.id!==owner||profile.created!==seatCreated))throw Error('สำเนานี้เป็นของรหัสนักศึกษาคนอื่น จึงยังไม่นำเข้า');
       return personalCopy(profile,draft);
     }
     return facultyCopy(cleanFacultyCopy(x));
@@ -5722,6 +5713,7 @@ function openStorage(disk,scope=''){
   }
   function save(type,doc,withUndo=false){
     const b=blocks[type];
+    if(!keys[type])throw Error('เฉพาะอาจารย์ของห้องนี้');
     if(changed(type)){stale=true;throw Error('อีกแท็บมีข้อมูลใหม่ ดาวน์โหลดสำเนานี้หรือโหลดหน้าใหม่ก่อนบันทึก');}
     const next={rev:uid(),doc:validate(type,doc)};
     if(withUndo){
@@ -5748,6 +5740,7 @@ function openStorage(disk,scope=''){
     if(!old)return null;
     try{return validate(type,old)}catch{return null}
   }
+  if(owner)blocks.faculty={rev:null,doc:facultyCopy(newFaculty())};
   for(const type of Object.keys(keys)){
     blocks[type]=readExisting(type);
     if(!blocks[type].rev)save(type,blocks[type].doc);
@@ -5792,12 +5785,149 @@ function openStorage(disk,scope=''){
 
 return { personalCopy, cleanPersonal, facultyCopy, cleanFacultyCopy, openStorage };
 })();
+// courses.js
+const part12 = (()=>{
+const { cases, findCase } = part1;
+const { skills } = part2;
+const { sensitive } = part3;
+
+
+
+// A course is the plan both sides read: objectives, the level to reach, and which cases count as evidence.
+const courseLimit=Object.freeze({courses:6,objectives:6,evidence:4});
+const levelDefaults=Object.freeze([['เริ่มต้น',0],['กำลังพัฒนา',50],['บรรลุ',70],['เชี่ยวชาญ',85]].map(([name,min])=>Object.freeze({name,min})));
+const broken='ข้อมูลรายวิชาไม่สมบูรณ์ ตรวจที่กรอกแล้วลองอีกครั้ง';
+const need=(ok,message=broken)=>{if(!ok)throw Error(message)};
+const isCourseId=id=>typeof id==='string'&&/^[a-z][a-z0-9]{0,11}$/.test(id);
+function classText(s,n,optional=false){
+  need(typeof s==='string'&&s.length<=n&&(optional||s.trim())&&!/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(s),'ข้อความว่าง ยาวเกินไป หรือมีอักขระที่ใช้ไม่ได้ ตรวจแล้วลองอีกครั้ง');
+  need(!sensitive(s)&&!/(?:https?:\/\/|www\.)/i.test(s),'งดใส่ลิงก์ ข้อมูลติดต่อ ขนาดยา และข้อมูลผู้ป่วย แก้ข้อความแล้วบันทึกอีกครั้ง');
+  return s.trim();
+}
+const plan=(id,code,title,caseIds,objectives)=>({id,code,title,caseIds,objectives:objectives.map(([text,skill,target])=>({text,skill,target})),levels:levelDefaults.map(x=>({...x})),evidence:2});
+const courseTemplates=Object.freeze([
+  plan('core','','ทักษะคลินิกพื้นฐาน',['stairs','checkup','light','scarf'],[
+    ['ซักประวัติได้ครบประเด็นสำคัญและสัญญาณอันตราย','history',2],
+    ['เลือกตรวจร่างกายให้ตรงกับคำถามทางคลินิก','exam',2],
+    ['สรุปการวินิจฉัยที่สอดคล้องกับข้อมูล','dx',2],
+    ['อธิบายเหตุผลด้วยหลักฐานจากผู้ป่วย','reasoning',2]]),
+  plan('urgent','','ภาวะฉุกเฉินและการตัดสินใจ',['station','breakfast','lunch','doorstep'],[
+    ['ตรวจหาสัญญาณที่ต้องช่วยเหลือทันที','exam',2],
+    ['เลือกการตรวจที่จำเป็นโดยไม่ทำให้การดูแลช้า','investigation',2],
+    ['วางแผนดูแลเบื้องต้นได้อย่างปลอดภัย','treatment',3],
+    ['ให้เหตุผลลำดับความเร่งด่วนได้ชัดเจน','reasoning',2]]),
+  plan('family','','สุขภาพแม่ เด็ก และสตรี',['night','cradle','week','calendar'],[
+    ['ซักประวัติผู้ปกครองและผู้ป่วยได้ตรงประเด็น','history',2],
+    ['แยกภาวะที่รอได้กับภาวะที่ต้องส่งต่อ','dx',2],
+    ['วางแผนดูแลร่วมกับผู้ป่วยและครอบครัว','treatment',2]]),
+  plan('reason','','การให้เหตุผลทางคลินิก',['checkup','station','scarf','cradle','calendar'],[
+    ['เลือกหลักฐานที่สนับสนุนข้อสรุปได้ตรงจุด','reasoning',3],
+    ['แปลผลตรวจประกอบกับบริบทผู้ป่วย','investigation',2],
+    ['ปรับการวินิจฉัยเมื่อได้ข้อมูลใหม่','dx',2]])
+]);
+function cleanCourse(input){
+  need(input&&isCourseId(input.id));
+  const title=classText(input.title,60),code=classText(input.code,16,true);
+  need(Array.isArray(input.objectives)&&input.objectives.length&&input.objectives.length<=courseLimit.objectives,'ใส่วัตถุประสงค์อย่างน้อย 1 ข้อ ไม่เกิน '+courseLimit.objectives+' ข้อ');
+  need(Array.isArray(input.levels)&&input.levels.length===4);
+  const levels=input.levels.map(l=>({name:classText(l.name,24),min:l.min}));
+  need(levels.every((l,i)=>Number.isInteger(l.min)&&l.min<=100&&(i?l.min>levels[i-1].min:l.min===0)),'เกณฑ์แต่ละระดับต้องสูงขึ้นตามลำดับ ตั้งแต่ 0 ถึง 100');
+  need(new Set(levels.map(l=>l.name)).size===4,'ตั้งชื่อระดับไม่ให้ซ้ำกัน');
+  const objectives=input.objectives.map(o=>{
+    need(skills.includes(o.skill)&&[1,2,3].includes(o.target));
+    return {text:classText(o.text,90),skill:o.skill,target:o.target};
+  });
+  const caseIds=input.caseIds;
+  need(Array.isArray(caseIds)&&caseIds.length&&caseIds.length<=cases.length&&new Set(caseIds).size===caseIds.length&&caseIds.every(id=>typeof id==='string'&&findCase(id)),'เลือกเคสอย่างน้อย 1 เคส');
+  const evidence=input.evidence;
+  need(Number.isInteger(evidence)&&evidence>=1&&evidence<=courseLimit.evidence);
+  need(evidence<=caseIds.length,'จำนวนเคสขั้นต่ำมากกว่าเคสในรายวิชา ลดจำนวนหรือเลือกเคสเพิ่ม');
+  return {id:input.id,code,title,caseIds:[...caseIds],objectives,levels,evidence};
+}
+function cleanCourses(rows){
+  need(Array.isArray(rows)&&rows.length<=courseLimit.courses,'มีได้ไม่เกิน '+courseLimit.courses+' รายวิชาต่อห้อง');
+  const list=rows.map(cleanCourse);
+  need(new Set(list.map(c=>c.id)).size===list.length);
+  return list;
+}
+const templateOf=id=>courseTemplates.find(c=>c.id===id);
+function sourceOf(course){
+  return JSON.stringify(cleanCourse(course))===JSON.stringify(templateOf(course.id))?'template':'teacher';
+}
+function newCourseId(courses){
+  let n=1;while(courses.some(c=>c.id==='c'+n))n++;
+  return 'c'+n;
+}
+function packCourses(courses){
+  const standard=JSON.stringify(levelDefaults);
+  return courses.map(c=>sourceOf(c)==='template'?c.id:[c.id,c.code,c.title,c.objectives.map(o=>[o.text,skills.indexOf(o.skill),o.target]),c.caseIds,JSON.stringify(c.levels)===standard?0:c.levels.map(l=>[l.name,l.min]),c.evidence]);
+}
+function unpackCourses(rows){
+  need(Array.isArray(rows));
+  return cleanCourses(rows.map(r=>{
+    if(typeof r==='string'){need(templateOf(r));return templateOf(r)}
+    const [id,code,title,objectives,caseIds,levels,evidence]=r;
+    return {id,code,title,caseIds,evidence,objectives:objectives.map(([text,k,target])=>({text,skill:skills[k],target})),levels:levels===0?levelDefaults:levels.map(([name,min])=>({name,min}))};
+  }));
+}
+// Cases outside every course stay open to the whole class, so an older assignment never disappears.
+function casesFor(room,courseIds){
+  const all=room?.courses||[];
+  if(!all.length)return new Set(cases.map(c=>c.id));
+  const mine=all.filter(c=>courseIds.includes(c.id)),covered=new Set(all.flatMap(c=>c.caseIds));
+  return new Set([...mine.flatMap(c=>c.caseIds),...room.tasks.map(t=>t.caseId).filter(id=>!covered.has(id))]);
+}
+function levelAt(course,value){
+  let at=-1;
+  if(Number.isFinite(value))course.levels.forEach((l,i)=>{if(value>=l.min)at=i});
+  return at;
+}
+const mean=list=>list.length?Math.round(list.reduce((a,b)=>a+b,0)/list.length*10)/10:null;
+function attain(course,result){
+  const rows=(result?.latest||[]).filter(x=>course.caseIds.includes(x.caseId));
+  const objectives=course.objectives.map((o,index)=>{
+    const scored=rows.map(r=>({caseId:r.caseId,attemptId:r.attemptId,at:r.at,value:r.evaluation.scores[o.skill],missed:r.evaluation.missedKeyIds})).filter(r=>Number.isFinite(r.value));
+    const n=scored.length,value=mean(scored.map(r=>r.value)),level=levelAt(course,value),goal=course.levels[o.target].min;
+    const missing=Math.max(0,course.evidence-n);
+    const state=!n?'none':missing?'more':level>=o.target?'met':'gap';
+    return {...o,index,n,value,level,goal,missing,state,gap:n?Math.max(0,Math.round((goal-value)*10)/10):null,
+      weak:scored.filter(r=>r.value<goal).sort((a,b)=>a.value-b.value)};
+  });
+  const measured=objectives.filter(o=>o.n),met=objectives.filter(o=>o.state==='met').length;
+  const value=mean(measured.map(o=>o.value)),done=new Set(rows.map(r=>r.caseId));
+  const focus=[...objectives].filter(o=>o.state!=='met').sort((a,b)=>(b.gap||0)-(a.gap||0)||a.index-b.index);
+  const fresh=course.caseIds.find(id=>!done.has(id));
+  const short=objectives.some(o=>o.state==='none'||o.state==='more');
+  const retry=focus.flatMap(o=>o.weak)[0]?.caseId;
+  const next=met===objectives.length?null:short&&fresh?{caseId:fresh,why:'new'}:retry?{caseId:retry,why:'retry'}:fresh?{caseId:fresh,why:'new'}:{caseId:course.caseIds[0],why:'retry'};
+  return {course,objectives,met,total:objectives.length,percent:Math.round(met/objectives.length*100),value,level:levelAt(course,value),
+    early:rows.length>0&&short,practised:done.size,cases:course.caseIds.length,last:rows.reduce((t,r)=>Math.max(t,r.at),0)||null,focus,next,
+    state:!rows.length?'none':met===objectives.length?'done':'going'};
+}
+function missedPoints(row,skill){
+  const c=findCase(row.caseId),ids=new Set(row.missed?.[skill==='reasoning'?'evidence':skill]||[]);
+  const list=skill==='reasoning'?c?.evidence:c?.[skill];
+  return (list||[]).filter(x=>ids.has(x.id)).map(x=>x.q||x.label);
+}
+const skillTip=Object.freeze({
+  history:'ถามช่วงเวลา อาการร่วม และสัญญาณอันตรายให้ครบก่อนไปขั้นตรวจ',
+  exam:'ตั้งคำถามก่อนว่าอยากพิสูจน์อะไร แล้วเลือกตรวจจุดที่ตอบคำถามนั้น',
+  dx:'เทียบอย่างน้อยสองโรคกับข้อมูลที่มี แล้วดูว่าข้อไหนขัดกัน',
+  investigation:'เลือกการตรวจที่จะเปลี่ยนแผนดูแลจริง และระวังการตรวจที่ทำให้ช้า',
+  treatment:'ทวนความเร่งด่วนและความปลอดภัยก่อนเลือกแผน',
+  reasoning:'เลือกหลักฐานสองข้อที่ชี้ไปทางข้อสรุปโดยตรง แล้วอธิบายเชื่อมกัน'
+});
+
+return { courseLimit, levelDefaults, classText, courseTemplates, cleanCourse, cleanCourses, templateOf, sourceOf, newCourseId, packCourses, unpackCourses, casesFor, levelAt, attain, missedPoints, skillTip };
+})();
 // classrooms.js
 const part8 = (()=>{
 const { cases, findCase } = part1;
 const { uid, modes, difference } = part7;
 const { openStorage, cleanPersonal, cleanFacultyCopy } = part9;
-const { sensitive } = part3;
+const { classText, cleanCourses, packCourses, unpackCourses, casesFor } = part12;
+const { cleanCode, seatLimit } = part11;
+
 
 
 
@@ -5805,25 +5935,46 @@ const { sensitive } = part3;
 // The link carries just the public lesson, never anyone's profile, results or role.
 const prefix='mos-clinical-5-classroom-';
 const lastKey='mos-clinical-5-open-class';
+const passKey='mos-clinical-5-pass';
+const mark='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const isTag=t=>typeof t==='string'&&/^[A-Za-z0-9_-]{4}$/.test(t);
+const isLearner=id=>typeof id==='string'&&/^M-[A-F0-9]{8}$/.test(id);
 const isClassId=id=>typeof id==='string'&&/^[A-F0-9]{20}$/.test(id);
 const ensure=(ok,message='ข้อมูลห้องเรียนไม่สมบูรณ์ ขอให้ผู้สอนส่งลิงก์ฉบับล่าสุด')=>{if(!ok)throw Error(message)};
 const stamp=n=>Number.isSafeInteger(n)&&n>946684800000&&n<4102444800000;
-function classText(s,n,optional=false){
-  ensure(typeof s==='string'&&s.length<=n&&(optional||s.trim())&&!/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(s));
-  ensure(!sensitive(s)&&!/(?:https?:\/\/|www\.)/i.test(s),'ใช้ชื่อสมมติเท่านั้น งดลิงก์ ข้อมูลส่วนบุคคล ขนาดยา และข้อมูลผู้ป่วย');
-  return s.trim();
-}
 function task(row,updated){
   ensure(row&&typeof row.caseId==='string'&&findCase(row.caseId)&&modes.includes(row.mode)&&stamp(row.since)&&row.since<=updated);
   const due=row.due;
   ensure(typeof due==='string'&&(!due||(/^20\d\d-\d\d-\d\d$/.test(due)&&Number.isFinite(Date.parse(due))&&new Date(due).toISOString().slice(0,10)===due)),'ตรวจวันที่กำหนดส่งอีกครั้ง');
   return {caseId:row.caseId,mode:row.mode,since:row.since,due};
 }
+function rights(list,courses){
+  ensure(Array.isArray(list)&&list.length<=courses.length&&new Set(list).size===list.length&&list.every(id=>courses.some(c=>c.id===id)),'สิทธิ์รายวิชาไม่ตรงกับรายวิชาในห้อง');
+  return courses.filter(c=>list.includes(c.id)).map(c=>c.id);
+}
+function seatNumbers(rows){
+  ensure(Array.isArray(rows)&&rows.length<=seatLimit&&rows.every(s=>s&&isTag(s.tag)&&Number.isInteger(s.no)&&s.no>0&&s.no<=seatLimit));
+  ensure(new Set(rows.map(s=>s.no)).size===rows.length&&new Set(rows.map(s=>s.tag)).size===rows.length);
+}
+// The public seat list proves that a code belongs to this room without showing the code.
 function publicClass(room){
   ensure(isClassId(room?.id)&&stamp(room.updated)&&Array.isArray(room.tasks)&&room.tasks.length<=cases.length);
   const tasks=room.tasks.map(t=>task(t,room.updated));
   ensure(new Set(tasks.map(x=>x.caseId)).size===tasks.length);
-  return {id:room.id,name:classText(room.name,58),teacher:classText(room.teacher,40),notice:classText(room.notice,220,true),updated:room.updated,tasks};
+  const courses=cleanCourses(room.courses||[]),rows=room.roster?room.roster.filter(s=>!s.off):room.seats||[];
+  seatNumbers(rows);
+  const seats=rows.map(s=>({no:s.no,tag:s.tag,courses:rights(s.courses,courses)})).sort((a,b)=>a.no-b.no);
+  return {id:room.id,name:classText(room.name,58),teacher:classText(room.teacher,40),notice:classText(room.notice,220,true),updated:room.updated,tasks,gate:room.gate===true,courses,seats};
+}
+function privateSeats(rows,courses){
+  seatNumbers(rows);
+  const list=rows.map(s=>{
+    const code=cleanCode(s.code);
+    ensure(/^[A-Z0-9]{6,20}$/.test(code)&&isLearner(s.id));
+    return {no:s.no,code,label:classText(s.label||'',30,true),tag:s.tag,id:s.id,courses:rights(s.courses,courses),off:s.off===true};
+  }).sort((a,b)=>a.no-b.no);
+  ensure(new Set(list.map(s=>s.id)).size===list.length);
+  return list;
 }
 function prepareClass(fields,old=null,now=Date.now()){
   ensure(!old||old.role==='teacher','แก้ไขได้จากเครื่องของผู้สร้างห้องเท่านั้น');
@@ -5832,17 +5983,64 @@ function prepareClass(fields,old=null,now=Date.now()){
     const same=old?.tasks.find(t=>t.caseId===row.caseId&&t.mode===row.mode);
     return {...row,since:same?.since||updated};
   });
-  return {...publicClass({...fields,id:old?.id||uid().slice(0,20),tasks,updated}),role:'teacher'};
+  const kept=old?{gate:old.gate,courses:old.courses,roster:old.roster,teacherKey:old.teacherKey}:{};
+  return localRecord({courses:[],gate:false,roster:[],...fields,...kept,id:old?.id||fields.id||uid().slice(0,20),tasks,updated,role:'teacher'});
 }
 function localRecord(c) {
   ensure(c?.role==='learner'||c?.role==='teacher');
-  return {...publicClass(c),role:c.role,archived:c.archived===true,receipts:Array.isArray(c.receipts)?c.receipts.filter(x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(x)).slice(-1200):[]};
+  const shared=publicClass(c),receipts=Array.isArray(c.receipts)?c.receipts.filter(x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(x)).slice(-1200):[];
+  if(c.role==='learner')return {...shared,role:c.role,archived:c.archived===true,receipts};
+  const roster=privateSeats(c.roster||[],shared.courses);
+  ensure(!shared.gate||typeof c.teacherKey==='string'&&/^[A-Za-z0-9_-]{32}$/.test(c.teacherKey),'ห้องนี้ยังไม่มีรหัสอาจารย์');
+  return {...shared,role:c.role,archived:c.archived===true,receipts,roster,...(shared.gate?{teacherKey:c.teacherKey}:{})};
+}
+// Thai letters take one byte in the link, so a full course plan still fits in one LINE message or QR.
+function packText(str){
+  const out=[2];
+  for(const ch of str){
+    const n=ch.codePointAt(0);
+    if(n<128)out.push(n);
+    else if(n>=0xE01&&n<=0xE5B)out.push(n-0xE01+0x81);
+    else{const b=new TextEncoder().encode(ch);out.push(0xFF,b.length,...b)}
+  }
+  return Uint8Array.from(out);
+}
+function unpackText(bytes){
+  let s='';
+  for(let i=1;i<bytes.length;i++){
+    const n=bytes[i];
+    if(n<128)s+=String.fromCharCode(n);
+    else if(n>=0x81&&n<=0xDB)s+=String.fromCharCode(n-0x81+0xE01);
+    else{
+      ensure(n===0xFF&&bytes[i+1]>0&&bytes[i+1]<5&&i+1+bytes[i+1]<bytes.length);
+      s+=new TextDecoder('utf-8',{fatal:true}).decode(bytes.slice(i+2,i+2+bytes[i+1]));i+=1+bytes[i+1];
+    }
+  }
+  return s;
+}
+function packSeats(seats,courses){
+  let out='',at=1;
+  for(const s of seats){
+    out+='!'.repeat(s.no-at)+s.tag+mark[courses.reduce((n,c,i)=>n+(s.courses.includes(c.id)?2**i:0),0)];
+    at=s.no+1;
+  }
+  return out;
+}
+function unpackSeats(str,courses){
+  ensure(typeof str==='string'&&str.length<=seatLimit*5);
+  const seats=[];
+  for(let i=0,no=1;i<str.length;no++){
+    if(str[i]==='!'){i++;continue}
+    const bits=mark.indexOf(str[i+4]);
+    ensure(str.length>=i+5&&bits>=0&&bits<2**courses.length);
+    seats.push({no,tag:str.slice(i,i+4),courses:courses.filter((c,k)=>bits&2**k).map(c=>c.id)});i+=5;
+  }
+  return seats;
 }
 function tokenFor(c) {
   const room=publicClass(c);
-  const plain=JSON.stringify([1,room.name,room.teacher,room.notice,room.updated,room.tasks.map(t=>[t.caseId,t.mode,t.due,room.updated-t.since])]);
-  const bytes=new TextEncoder().encode(plain);
-  return btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+  const plain=JSON.stringify([2,room.name,room.teacher,room.notice,room.updated,room.tasks.map(t=>[t.caseId,t.mode,t.due,room.updated-t.since]),room.gate?1:0,packCourses(room.courses),packSeats(room.seats,room.courses)]);
+  return btoa(Array.from(packText(plain),x=>String.fromCharCode(x)).join('')).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
 }
 function classInvite(room,url=''){
   const link='join/'+room.id+'/'+tokenFor(room);
@@ -5851,9 +6049,10 @@ function classInvite(room,url=''){
   built.hash=link;built.search='?v=5';
   return built.href;
 }
+const inviteLimit=9400;
 function parseInvitation(str){
   const s=String(str||'').trim();
-  ensure(s.length&&s.length<=4400,'วางลิงก์หรือรหัสห้องจากอาจารย์');
+  ensure(s.length&&s.length<=inviteLimit,'วางลิงก์หรือรหัสห้องจากอาจารย์');
   const fragment=s.includes('#')?s.slice(s.lastIndexOf('#')+1):s;
   const parts=fragment.split('/');
   const [code,payload]=parts.length===1?[fragment]:parts.slice(1);
@@ -5861,12 +6060,14 @@ function parseInvitation(str){
   ensure((parts.length===1||parts[0]==='join'&&parts.length<=3)&&isClassId(id),'กรอกรหัสห้องเรียน 20 ตัว หรือวางลิงก์เชิญจากอาจารย์');
   if(!payload&&parts.length!==3)return {id};
   try{
-    ensure(/^[a-zA-Z0-9_-]{10,4000}$/.test(payload));
+    ensure(/^[a-zA-Z0-9_-]{10,9000}$/.test(payload));
     const bytes=Uint8Array.from(atob(payload.replaceAll('-','+').replaceAll('_','/')),x=>x.charCodeAt(0));
-    const [v,name,teacher,notice,updated,rows]=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-    ensure(v===1&&Array.isArray(rows)&&rows.length<=cases.length);
+    const [v,name,teacher,notice,updated,rows,gate,plans,seatList]=JSON.parse(bytes[0]===2?unpackText(bytes):new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+    ensure((v===1||v===2)&&Array.isArray(rows)&&rows.length<=cases.length);
     const tasks=rows.map(([caseId,mode,due,delta])=>({caseId,mode,due,since:updated-delta}));
-    return publicClass({id,name,teacher,notice,updated,tasks});
+    if(v===1)return publicClass({id,name,teacher,notice,updated,tasks});
+    const courses=unpackCourses(plans);
+    return publicClass({id,name,teacher,notice,updated,tasks,gate:gate===1,courses,seats:unpackSeats(seatList,courses)});
   }catch{throw Error('ลิงก์ห้องเรียนไม่สมบูรณ์ ลองคัดลอกทั้งลิงก์จากอาจารย์อีกครั้ง')}
 }
 function scopedDoc(ctx,doc){
@@ -5876,7 +6077,7 @@ function checkScope(ctx,doc){
   ensure((doc?.classId??'')===(ctx.classroom?.id||''),'ไฟล์นี้เป็นของห้องอื่นหรือพื้นที่ฝึกส่วนตัว สลับให้ตรงก่อนนำเข้า');
 }
 function classBackup(c,store){
-  const room=localRecord(c);
+  const room=localRecord(c.role==='learner'&&c.seat?{...c,seats:[{no:c.seat.no,tag:c.seat.tag,courses:c.seat.courses}]}:c);
   return {type:'mos-classroom',version:1,room,personal:{...store.exportData('personal'),classId:room.id},
     ...(room.role==='teacher'?{faculty:{...store.exportData('faculty'),classId:room.id}}:{})};
 }
@@ -5888,12 +6089,12 @@ function readClassBackup(doc){
   if(room.role==='teacher'){ensure(doc.faculty?.classId===room.id);cleanFacultyCopy(doc.faculty)}
   else ensure(!doc.faculty);
   const ids=difference(p.profile);
-  room.receipts=room.receipts.filter(x=>ids.has(x));
+  if(!room.gate||room.role==='learner')room.receipts=room.receipts.filter(x=>ids.has(x));
   return {room,personal:doc.personal,faculty:doc.faculty};
 }
 function classDirectory(disk,session){
   const classes=new Map(),stores=new Map(),volatile=new Set();
-  let active='',warning='';
+  let active='',warning='',passes={};
   function hydrate(id){
     if(!isClassId(id)||volatile.has(id))return;
     try{
@@ -5911,6 +6112,8 @@ function classDirectory(disk,session){
     }
     const chosen=session?.getItem(lastKey);
     if(classes.has(chosen))active=chosen;
+    const kept=JSON.parse(session?.getItem(passKey)||'{}');
+    if(kept&&typeof kept==='object')passes=kept;
   }catch{warning='เปิดรายการห้องเดิมไม่ได้ ห้องที่เพิ่มในแท็บนี้อาจหายไปเมื่อปิด กรุณาเก็บสำเนา'}
   function put(input){
     const room=localRecord(input);
@@ -5932,9 +6135,56 @@ function classDirectory(disk,session){
     try{session?.setItem(lastKey,id)}catch{}
     return currentStore();
   }
+  // One room, two doors. Each code sees its own half of the record and its own storage.
+  let memo={};
+  function opened(){
+    const c=classes.get(active);
+    if(!c||!c.gate)return c||null;
+    if(memo.c!==c||memo.passes!==passes)memo={c,passes,value:behind(c)};
+    return memo.value;
+  }
+  function behind(c){
+    const pass=passes[c.id];
+    if(pass?.role==='teacher'&&c.role==='teacher'&&pass.key===c.teacherKey)return c;
+    const shared=publicClass(c);
+    const seat=pass?.role==='learner'&&isLearner(pass.id)&&shared.seats.find(s=>s.tag===pass.tag);
+    if(!seat)return {...shared,notice:'',tasks:[],courses:[],seats:[],role:'locked'};
+    const allowed=casesFor(shared,seat.courses);
+    return {...shared,tasks:shared.tasks.filter(t=>allowed.has(t.caseId)),courses:shared.courses.filter(x=>seat.courses.includes(x.id)),seats:[],
+      role:'learner',receipts:c.receipts,archived:c.archived,hosted:c.role==='teacher',seat:{...seat,id:pass.id}};
+  }
+  function setPass(id,pass){
+    passes={...passes};
+    if(pass)passes[id]=pass;else delete passes[id];
+    try{session?.setItem(passKey,JSON.stringify(passes))}catch{}
+  }
   function currentStore(){
-    if(!stores.has(active))stores.set(active,openStorage(disk,active));
-    return stores.get(active);
+    const c=opened();
+    return c?.role==='locked'?storeFor(''):storeFor(active,c?.seat?.id);
+  }
+  function storeFor(id,owner=''){
+    const key=id+(owner&&'|'+owner);
+    if(!stores.has(key))stores.set(key,openStorage(disk,id,owner));
+    return stores.get(key);
+  }
+  function unlock(id,pass){
+    const c=classes.get(id);
+    ensure(c?.gate);
+    if(pass.role==='teacher')ensure(c.role==='teacher'&&pass.key===c.teacherKey,'รหัสอาจารย์ไม่ถูกต้อง');
+    else ensure(isLearner(pass.id)&&publicClass(c).seats.some(s=>s.tag===pass.tag),'ไม่พบรหัสนี้ในห้อง');
+    setPass(id,pass.role==='teacher'?{role:'teacher',key:pass.key}:{role:'learner',tag:pass.tag,id:pass.id});
+  }
+  // Changes to courses, codes and rights. A note that stays on this device does not make invitations old.
+  function amend(id,fn,quiet=false){
+    hydrate(id);
+    const c=classes.get(id);
+    ensure(c?.role==='teacher'&&(!c.gate||passes[id]?.role==='teacher'&&passes[id].key===c.teacherKey),'เฉพาะอาจารย์ของห้องนี้');
+    const next=structuredClone(c);
+    fn(next);
+    if(!quiet)next.updated=Math.max(Date.now(),c.updated+1);
+    const saved=put({...next,id:c.id,role:'teacher'});
+    if(saved.gate)setPass(id,{role:'teacher',key:saved.teacherKey});
+    return saved;
   }
   function enroll(input){
     const c=publicClass(input),prior=classes.get(c.id);
@@ -5945,28 +6195,40 @@ function classDirectory(disk,session){
   function writeLesson(input,priorVersion){
     const room=localRecord(input);
     const prev=classes.get(room.id);
+    ensure(!prev?.gate||passes[room.id]?.role==='teacher'&&passes[room.id].key===prev.teacherKey,'เฉพาะอาจารย์ของห้องนี้');
     ensure(room.role==='teacher'&&(!prev&&priorVersion===undefined||prev?.role==='teacher'&&prev.updated===priorVersion),
       'ข้อมูลห้องมีการเปลี่ยนแปลงในอีกแท็บ เปิดหน้าแก้ไขใหม่เพื่อใช้ฉบับล่าสุด');
     return put(room);
   }
   function acknowledge(ids){
     const c=classes.get(active);
-    if(c?.role!=='learner')return;
+    if(opened()?.role!=='learner')return;
     const known=new Set(currentStore().profile.attempts.map(a=>a.id));
-    const receipts=[...new Set([...c.receipts,...ids])].filter(x=>known.has(x));
+    // Several codes may share this device, so receipts of other learners stay.
+    const receipts=[...new Set([...c.receipts.filter(x=>c.gate||known.has(x)),...[...ids].filter(x=>known.has(x))])];
     if(receipts.length!==c.receipts.length)put({...c,receipts});
   }
   function restore(doc){
     const {room,personal,faculty}=readClassBackup(doc);
     ensure(!classes.has(room.id),'มีห้องนี้อยู่แล้วในเครื่อง ข้อมูลเดิมยังอยู่ ให้กู้คืนทั้งห้องในเบราว์เซอร์ที่ยังไม่มีห้องนี้');
-    const scoped=openStorage(disk,room.id);
+    const owner=room.gate&&room.role==='learner'?personal.profile.id:'';
+    const scoped=openStorage(disk,room.id,owner);
     ensure(scoped.profile.attempts.length===0&&!scoped.draft&&!scoped.faculty.learners.length&&!scoped.profile.notes.length&&!scoped.profile.goals.length&&!scoped.profile.mentor.length&&!scoped.profile.reviews.length,'พบข้อมูลเดิมของห้องนี้ในเครื่อง จึงยังไม่กู้ทับ');
     scoped.restoreFresh(personal,faculty);
-    stores.set(room.id,scoped);
+    stores.set(room.id+(owner&&'|'+owner),scoped);
     return put({...room,archived:false});
   }
+  // The learner copy of a room on this device becomes the teacher copy. Only an unused teacher space accepts it.
+  function restoreTeacher(doc){
+    const {room,personal,faculty}=readClassBackup(doc),prior=classes.get(room.id);
+    ensure(room.role==='teacher'&&prior?.role==='learner');
+    const scoped=storeFor(room.id);
+    ensure(!scoped.profile.attempts.length&&!scoped.faculty.learners.length,'พบข้อมูลเดิมของห้องนี้ในเครื่อง จึงยังไม่กู้ทับ');
+    scoped.restoreFresh(personal,faculty);
+    return put({...room,archived:false,receipts:[...new Set([...room.receipts,...prior.receipts])]});
+  }
   return {
-    get current(){return classes.get(active)||null},
+    get current(){return opened()},
     get selected(){return active},
     get warning(){return warning},
     get list(){return [...classes.values()].sort((a,b)=>b.updated-a.updated)},
@@ -5977,16 +6239,18 @@ function classDirectory(disk,session){
       const id=key.slice(prefix.length);
       hydrate(id);return true;
     },
-    storageChanged(key){for(const [id,s] of stores)if(id!==active)s.receive(key)},
-    change,currentStore,enroll,writeLesson,acknowledge,restore
+    storageChanged(key){const now=currentStore();for(const s of stores.values())if(s!==now)s.receive(key)},
+    change,currentStore,enroll,writeLesson,acknowledge,restore,restoreTeacher,unlock,amend,
+    lock:id=>setPass(id,null),
+    storeFor
   };
 }
 
 
-return { isClassId, publicClass, prepareClass, classInvite, parseInvitation, scopedDoc, checkScope, classBackup, readClassBackup, classDirectory };
+return { isClassId, publicClass, prepareClass, classInvite, inviteLimit, parseInvitation, scopedDoc, checkScope, classBackup, readClassBackup, classDirectory };
 })();
 // live-core.js
-const part12 = (()=>{
+const part14 = (()=>{
 const { shareResults, acceptNote, combineResults, shareNote, difference, uid, steps, modes } = part7;
 const { publicClass } = part8;
 const { findCase } = part1;
@@ -6150,6 +6414,7 @@ function createLive(ctx,changed,peerFactory=(id,cfg)=>new globalThis.Peer(id,cfg
       }
       if(!id&&msg.kind==='hello'&&validLearner(msg.id)){
         if((msg.classId||'')!==(ctx.classroom?.id||'')){send(conn,'declined');return}
+        if(ctx.classroom?.gate&&!ctx.classroom.roster?.some(s=>s.id===msg.id&&!s.off)){send(conn,'declined');return}
         if(pending.has(msg.id)||clients.has(msg.id)){
           send(conn,'busy');return;
         }
@@ -6231,6 +6496,7 @@ function createLive(ctx,changed,peerFactory=(id,cfg)=>new globalThis.Peer(id,cfg
         if(ctx.classroom){
           try{ctx.rooms.enroll(msg.lesson)}catch{stop('ตรวจข้อมูลห้องไม่สำเร็จ ยังไม่ส่งผล');return}
         }
+        if(ctx.classroom?.role==='locked'){stop('อาจารย์ปิดรหัสนี้แล้ว กรุณาติดต่ออาจารย์');return}
         state.focusCase=findCase(msg.focusCase)?.id||'';
         status('joined');
         sync(true);stage(state.stage);loop=setInterval(()=>send(conn,'pulse'),14000);return;
@@ -6293,143 +6559,201 @@ function createLive(ctx,changed,peerFactory=(id,cfg)=>new globalThis.Peer(id,cfg
 
 return { isRoom, lookupClass, createLive };
 })();
-// classroom-action.js
-const part11 = (()=>{
-const { prepareClass, classBackup, parseInvitation, readClassBackup, classInvite } = part8;
-const { lookupClass } = part12;
-const { parseData } = part7;
+// professor-state.js
+const part17 = (()=>{
+const { analyzeReason } = part3;
+const { group, learningReviewDate, minimumEvidence, report, skills } = part2;
 
 
+const prScopes = Object.freeze({
+  live:{label:'ห้องสดตอนนี้',subtitle:'เฉพาะรหัสที่เข้าห้องนี้ ผลฝึกใช้รายการที่เครื่องอาจารย์ได้รับสำหรับแต่ละรหัส'},
+  received:{label:'ผู้เรียนส่งผลทั้งหมด',subtitle:'ผลที่อาจารย์ได้รับจากห้องสดหรือไฟล์ผลในเครื่องนี้'},
+  device:{label:'ฝึกในเครื่อง',subtitle:'ผลของรหัสผู้ฝึกในเบราว์เซอร์นี้'}
+});
+const prLimitNotice = 'ผลจากเคสสมมติใช้คุยเพื่อการเรียนรู้ การประเมินนี้ไม่มีผลรับรองความสามารถทางคลินิก';
 
-function canChange(ctx,id){
-  if(ctx.live.state.status!=='off'&&ctx.rooms.selected!==id){
-    ctx.say('ปิดการเชื่อมต่อห้องสดเดิมก่อนสลับห้อง เพื่อไม่ให้ส่งผลผิดห้อง');return false;
+const prKnownLearner = id => typeof id === 'string' && /^M-[A-F0-9]{8}$/.test(id);
+const prList = value => Array.isArray(value) ? value : [];
+const prActiveSteps = new Set(['history','exam','dx','investigation','treatment','reasoning','review']);
+const prModelCache = new WeakMap();
+
+function prAnalyze(c,reason) {
+  const text = String(reason ?? '').trim().slice(0,600);
+  let saved = prModelCache.get(c);
+  if (!saved) {
+    saved = new Map();
+    prModelCache.set(c,saved);
   }
-  return true;
-}
-function enter(ctx,id,route='class'){
-  if(!canChange(ctx,id))return;
-  const room=ctx.rooms.record(id);
-  if(room?.archived)ctx.rooms.archive(id,false);
-  ctx.useClass(id);
-  ctx.go(route);
-}
-function copyInput(ctx,name){
-  const field=document.getElementById(name);
-  field.focus();field.select();
-  const fallback=()=>ctx.say('เลือกข้อความไว้แล้ว ใช้คำสั่งคัดลอกในเครื่อง');
-  if(navigator.clipboard?.writeText)navigator.clipboard.writeText(field.value).then(()=>ctx.say('คัดลอกแล้ว')).catch(fallback);
-  else fallback();
-}
-async function find(ctx,code) {
-  const entry=ctx.state.classEntry??={};
-  if(entry.lookup)return;
-  entry.code=code;entry.error='';
-  try{
-    const input=parseInvitation(code);
-    if(input.tasks){ctx.go(classInvite(input).slice(1));return}
-    if(ctx.rooms.record(input.id)){enter(ctx,input.id);return}
-    if(!canChange(ctx,input.id))return;
-    entry.lookup=lookupClass(input.id);ctx.render();
-    const room=await entry.lookup.promise;
-    if(ctx.state.classEntry!==entry)return;
-    entry.lookup=null;
-    ctx.go(classInvite(room).slice(1));
-  }catch(e){
-    if(ctx.state.classEntry!==entry)return;
-    entry.lookup=null;entry.error=e.message;
-    if(ctx.parts[0]==='join'){ctx.go('classes');ctx.say(entry.error)}
-    else ctx.render({focus:'cr-error'});
+  if (!saved.has(text)) {
+    const analysis = analyzeReason(c,text);
+    if (saved.size >= 320) saved.delete(saved.keys().next().value);
+    saved.set(text,analysis);
   }
-}
-async function restorePreview(ctx,file){
-  delete ctx.state.classImport;
-  const request=ctx.state.classReading={};
-  try{
-    if(!file||file.size>6000000)throw Error('เลือกไฟล์สำเนาทั้งห้องขนาดไม่เกิน 6 MB');
-    const raw=await file.text();
-    if(ctx.state.classReading!==request)return;
-    const doc=parseData(raw);
-    const parsed=readClassBackup(doc);
-    if(ctx.rooms.record(parsed.room.id))throw Error('มีห้องนี้อยู่แล้วในเครื่อง จึงยังไม่แทนที่ข้อมูล');
-    ctx.state.classImport={...parsed,doc};ctx.render({focus:'cr-preview-file'});
-  }catch(e){if(ctx.state.classReading===request){ctx.render({focus:'cr-file'});ctx.say(e.message)}}
-}
-function save(ctx,form){
-  const editing=ctx.parts[1]==='edit';
-  const prior=editing?ctx.classroom:null;
-  if(editing&&prior?.role!=='teacher')throw Error('เฉพาะผู้สอนในห้องนี้');
-  if(!editing&&!canChange(ctx,'new'))return;
-  const data=new FormData(form);
-  const tasks=data.getAll('task').map(caseId=>({caseId,mode:data.get('mode-'+caseId),due:data.get('due-'+caseId)}));
-  const fields={name:data.get('name').trim(),teacher:data.get('teacher').trim(),notice:data.get('notice').trim(),tasks};
-  if(!fields.name||!fields.teacher)throw Error('กรอกชื่อห้องและชื่อเรียกอาจารย์ก่อนบันทึก');
-  const next=prepareClass(fields,prior,ctx.now);
-  const saved=ctx.rooms.writeLesson(next,editing?Number(form.dataset.version):undefined);
-  if(editing)ctx.live.lessonChanged();
-  enter(ctx,saved.id,editing?'class':'classes/invite');
-  ctx.say(editing?'บันทึกงานแล้ว ส่งลิงก์ใหม่ให้ผู้เรียนที่ไม่ได้เชื่อมสด':'สร้างห้องเรียนแล้ว');
-}
-function leaveClassPage(ctx){
-  ctx.state.classEntry?.lookup?.cancel();
-  delete ctx.state.classEntry;
-  delete ctx.state.classReading;
-  delete ctx.state.classImport;
-}
-function classroomAction(ctx,act,el){
-  if(!act.startsWith('cr-'))return false;
-  try{
-    const c=ctx.classroom;
-    const id=el.dataset.id;
-    switch(act){
-      case 'cr-open':enter(ctx,id);break;
-      case 'cr-private':enter(ctx,'','home');break;
-      case 'cr-demo':enter(ctx,'','professor');break;
-      case 'cr-archive':case 'cr-unarchive':
-        ctx.rooms.archive(id,act==='cr-archive');ctx.render({focus:'cr-code'});
-        ctx.say(act==='cr-archive'?'ย้ายไปคลังห้องที่ซ่อนแล้ว ข้อมูลเดิมยังอยู่':'นำห้องกลับมาแล้ว');break;
-      case 'cr-find':find(ctx,el.elements.namedItem('code').value);break;
-      case 'cr-lookup':find(ctx,id);break;
-      case 'cr-enroll':{
-        const input=parseInvitation(location.hash);
-        if(!input.tasks||!canChange(ctx,input.id))break;
-        const room=ctx.rooms.enroll(input);
-        enter(ctx,room.id);
-        break;
-      }
-      case 'cr-task':{
-        const options=document.getElementById('cr-options-'+el.dataset.case);
-        options.hidden=!el.checked;
-        document.getElementById('cr-task-count').textContent='เลือก '+el.form.querySelectorAll('[name=task]:checked').length+' เคส';
-        break;
-      }
-      case 'cr-save':save(ctx,el);break;
-      case 'cr-copy':copyInput(ctx,'cr-invite');break;
-      case 'cr-copy-code':copyInput(ctx,'cr-invite-code');break;
-      case 'cr-qr-download':ctx.download('MasteryOS-QR-'+c.id.slice(-5)+'.svg',document.getElementById('cr-qr').outerHTML,'image/svg+xml');break;
-      case 'cr-export':{
-        const backup=JSON.stringify(classBackup(c,ctx.store));
-        if(new Blob([backup]).size>6000000)throw Error('สำเนาทั้งห้องเกิน 6 MB ให้แยกสำรองจากเมนูข้อมูลและสำเนา');
-        if(ctx.download('MasteryOS-Classroom-'+c.role+'-'+c.id.slice(-5)+'.json',backup,'application/json'))ctx.say('ขอดาวน์โหลดสำเนาทั้งห้องแล้ว เก็บไฟล์ไว้เฉพาะผู้ใช้คนนี้');
-        break;
-      }
-      case 'cr-restore':if(el.files?.length)restorePreview(ctx,el.files[0]);break;
-      case 'cr-restore-yes':{
-        const b=ctx.state.classImport;
-        if(!b||!canChange(ctx,b.room.id))break;
-        const room=ctx.rooms.restore(b.doc);
-        enter(ctx,room.id);ctx.say('เปิดสำเนาในห้องของคุณแล้ว');break;
-      }
-    }
-  }catch(error){ctx.say(error.message||'ทำรายการไม่สำเร็จ ตรวจข้อมูลห้องอีกครั้ง')}
-  return true;
+  return saved.get(text);
 }
 
+function prState(ctx) {
+  return ctx.state.professor ??= {
+    scope:'',chosen:false,roomIdentity:null,roomVersion:0,roomActive:false,
+    selections:new Map(),drafts:new Map(),deliveries:new Map(),thresholdDraft:null
+  };
+}
 
-return { leaveClassPage, classroomAction };
+function prRoute(id = '') {
+  return id ? 'professor/' + encodeURIComponent(id) : 'professor';
+}
+
+function prValidRoute(ctx) {
+  return ctx.parts[0] === 'professor' && (ctx.parts.length === 1 || ctx.parts.length === 2);
+}
+
+function prOrderedRows(rows,accept) {
+  const people = new Map();
+  for (const row of prList(rows)) if (accept(row?.id) && !people.has(row.id)) people.set(row.id,row);
+  return [...people.values()].sort((a,b) => a.id.localeCompare(b.id,'en'));
+}
+
+function prRoom(ctx,state) {
+  const live = ctx.live?.state;
+  const active = live?.role === 'teacher' && live.status === 'open';
+  const identity = active ? (live.code || live) : null;
+  const changed = active && identity !== state.roomIdentity;
+  if (changed) state.roomVersion++;
+  state.roomIdentity = identity;
+  state.roomActive = active;
+  const members = active ? prOrderedRows(live.members,prKnownLearner) : [];
+  const receipt = active ? live.receipt : null;
+  const sent = receipt && state.deliveries.get(receipt.uid);
+  if (sent && sent.id === receipt.id && sent.room === state.roomVersion &&
+      Number.isFinite(receipt.at) && receipt.at >= sent.sentAt) sent.ack = receipt.at;
+  return {active,members,changed,version:state.roomVersion,focusCase:active ? ctx.byId(live.focusCase) : null,
+    pending:active ? prOrderedRows(live.pending,prKnownLearner).length : 0,
+    working:members.filter(row => row.online && prActiveSteps.has(row.step)).length,
+    synced:members.filter(row => Number.isFinite(row.lastSync)).length,
+    offline:members.filter(row => !row.online).length};
+}
+
+function prSnapshot(ctx) {
+  const state = prState(ctx);
+  const room = prRoom(ctx,state);
+  const archive = prOrderedRows(ctx.faculty?.learners,prKnownLearner);
+  const byId = new Map(archive.map(profile => [profile.id,profile]));
+  const device = prKnownLearner(ctx.profile?.id) ? [ctx.profile] : [];
+  const people = {
+    live:room.members.map(member => ({id:member.id,profile:byId.get(member.id) ?? null,member})),
+    received:archive.map(profile => ({id:profile.id,profile})),
+    device:device.map(profile => ({id:profile.id,profile}))
+  };
+  if (!state.scope || (room.changed && !state.chosen)) {
+    state.scope = room.active ? 'live' : ctx.classroom || archive.length ? 'received' : 'device';
+  }
+  const id = ctx.parts[1];
+  let scope = state.scope;
+  if (prKnownLearner(id) && (!state.chosen||ctx.classroom) && !people[scope].some(person => person.id === id)) {
+    scope = ['live','received','device'].find(key => people[key].some(person => person.id === id)) ?? scope;
+  }
+  const visible = people[scope];
+  const person = visible.find(row => row.id === id);
+  const threshold = Number.isInteger(ctx.faculty?.threshold) ? ctx.faculty.threshold : 60;
+  const now = Number.isFinite(ctx.now) ? ctx.now : Date.now();
+  const token = scope + (scope === 'live' ? ':' + room.version + ':' + Number(room.active) : '');
+  return {scope,visible,person,people,room,threshold,now,token,
+    targetVersion:person ? [token,person.id,person.profile?.created ?? 'pending'].join(':') : ''};
+}
+
+function prNotes(ctx,snapshot) {
+  const person = snapshot.person;
+  if (!person?.profile) return [];
+  return [...prList(person.profile.notes)].sort((a,b) => b.at - a.at);
+}
+
+function prReport(ctx,snapshot,profile = snapshot.person?.profile) {
+  return profile ? report(ctx.cases,profile,prAnalyze,snapshot.now) : null;
+}
+
+function prSentAttempts(ctx,snapshot) {
+  const seen = new Set();
+  return prList(snapshot.person?.profile?.attempts).filter(attempt => {
+    if (!attempt || typeof attempt.id !== 'string' || seen.has(attempt.id) || !ctx.byId(attempt.caseId) ||
+        !Number.isFinite(attempt.at) || attempt.at < 0 || attempt.at > snapshot.now) return false;
+    seen.add(attempt.id);
+    return true;
+  }).sort((a,b) => b.at - a.at);
+}
+
+function prHasResults(person) {
+  const profile = person?.profile;
+  return Boolean(prList(profile?.attempts).length || prList(profile?.reviews).length);
+}
+
+function prGroupResult(ctx,snapshot,profiles) {
+  const state = prState(ctx);
+  const date = learningReviewDate(snapshot.now);
+  const input = profiles.map(profile => [profile.id,profile.attempts,profile.attempts?.length,profile.reviews,profile.reviews?.length]);
+  const cached = state.groupCache;
+  if (cached?.cases === ctx.cases && cached.date === date && cached.threshold === snapshot.threshold &&
+      cached.from <= snapshot.now && snapshot.now < cached.until && cached.input.length === input.length &&
+      input.every((row,i) => row.every((value,j) => cached.input[i][j] === value))) return cached.result;
+  const result = group(ctx.cases,profiles,prAnalyze,snapshot.now,snapshot.threshold);
+  let until = Infinity;
+  for (const profile of profiles) for (const rows of [prList(profile.attempts),prList(profile.reviews)]) {
+    for (const row of rows) if (row?.at > snapshot.now && row.at < until) until = row.at;
+  }
+  state.groupCache = {cases:ctx.cases,date,threshold:snapshot.threshold,input,from:snapshot.now,until,result};
+  return result;
+}
+
+function prHeatmap(ctx,snapshot) {
+  const profiles = snapshot.visible.map(person => person.profile).filter(Boolean);
+  const aggregate = prGroupResult(ctx,snapshot,profiles);
+  const measured = new Map(aggregate.rows.map(row => [row.id,row]));
+  const warnings = new Map(aggregate.warnings.map(row => [row.id + ':' + row.skill,row]));
+  const waiting = new Map(aggregate.waiting.map(row => [row.id,row]));
+  const descriptors = snapshot.visible.map(person => {
+    const eligible = measured.has(person.id);
+    const result = measured.get(person.id) ?? prReport(ctx,snapshot,person.profile);
+    const label = !prHasResults(person) ? 'ยังไม่มีผลที่ส่ง' : eligible ? 'มีข้อมูลตามเกณฑ์' : 'รอข้อมูลเพิ่ม';
+    return {person,result,eligible,label,n:result?.overall.n ?? waiting.get(person.id)?.n ?? 0,
+      hasWarning:skills.some(skill => warnings.has(person.id + ':' + skill))};
+  });
+  return {cohort:aggregate,descriptors,warnings,minimum:aggregate.minimumCases};
+}
+
+function prSkillStatus(value,n,eligible,warning) {
+  if (!Number.isFinite(value)) return {tone:'empty',label:'ยังไม่วัด'};
+  if (!eligible || n < minimumEvidence.warning) return {tone:'partial',label:'ฐานข้อมูลยังน้อย'};
+  return warning ? {tone:'review',label:'ชวนทบทวน'} : {tone:'ready',label:'ถึงเกณฑ์'};
+}
+
+function prScopeTarget(ctx,snapshot,el) {
+  return snapshot.token === el?.dataset?.scopeToken && snapshot.targetVersion &&
+    snapshot.targetVersion === el.dataset.target && snapshot.person?.id === ctx.parts[1];
+}
+
+function prPhysicalPeer(snapshot) {
+  if (!snapshot.room.active || !['live','received'].includes(snapshot.scope) || !snapshot.person?.profile) return null;
+  return snapshot.room.members.find(row => row.id === snapshot.person.id && row.online) ?? null;
+}
+
+function prGroupCsv(snapshot,heatmap) {
+  const field = (value) => Number.isFinite(value) ? String(value) : '';
+  const header = ['scope','learner_id','assessed_cases','overall_pct','evidence_status',
+    ...skills.flatMap(skill => [skill + '_pct',skill + '_cases',skill + '_review'])];
+  const rows = heatmap.descriptors.filter(row => row.person.profile).map(row => {
+    const overall = row.result?.overall;
+    return [snapshot.scope,row.person.id,row.n,field(overall?.value),row.eligible ? 'meets_minimum' : 'awaiting_evidence',
+      ...skills.flatMap(skill => {
+        const value = row.result?.skills[skill];
+        return [field(value?.value),value?.n ?? 0,heatmap.warnings.has(row.person.id + ':' + skill) ? 'yes' : ''];
+      })];
+  });
+  return '\uFEFF' + [header,...rows].map(row => row.join(',')).join('\r\n') + '\r\n';
+}
+
+return { prScopes, prLimitNotice, prAnalyze, prState, prRoute, prValidRoute, prSnapshot, prNotes, prReport, prSentAttempts, prHasResults, prHeatmap, prSkillStatus, prScopeTarget, prPhysicalPeer, prGroupCsv };
 })();
 // class-board.js
-const part14 = (()=>{
+const part18 = (()=>{
 const { esc, href, icon, modeName, portrait, when } = part6;
 
 const cbDay = 86400000;
@@ -6505,18 +6829,19 @@ function cbBadge(status,teacher = false) {
   return `<span class="cb-badge cb-${status.key}">${label}</span>${status.late ? '<span class="cb-badge cb-late">ฝึกหลังครบกำหนด</span>' : ''}`;
 }
 
-function cbHeader(room,live) {
+function cbHeader(room,live,hero = '',slot = '') {
   const teacher = room.role === 'teacher';
-  return `<header class="cb-hero"><div class="cb-hero-copy">
-    <p class="eyeline">ห้องเรียนจำลอง · ${cbRoles[room.role]}${/^[A-F0-9]{20}$/.test(room.id) ? ' · รหัสท้าย ' + esc(room.id.slice(-5)) : ''}</p>
+  return `${hero || `<header class="cb-hero"><div class="cb-hero-copy">
+    <p class="eyeline">ห้องเรียน · ${cbRoles[room.role]}${/^[A-F0-9]{20}$/.test(room.id) ? ' · รหัสท้าย ' + esc(room.id.slice(-5)) : ''}</p>
     <h1>${esc(room.name || 'ห้องเรียน')}</h1>
     <p>ผู้สอน · ${esc(room.teacher || 'ยังไม่ระบุ')}</p>
     <div class="actions cb-header-actions">${cbLink(teacher ? '#classes/edit' : '#home',teacher ? 'จัดการห้องและงาน' : 'หน้าหลักผู้เรียน',
       teacher ? 'edit' : 'home','btn')}${cbLink('#classes','สลับห้อง','layers','btn alt')}</div>
-    </div><img class="cb-hero-art" src="./ward.webp" width="1536" height="1024" alt=""></header>
+    </div><img class="cb-hero-art" src="./ward.webp" width="1536" height="1024" alt=""></header>`}
     ${room.notice ? `<section class="cb-notice" aria-labelledby="cb-notice-title">
       <div><h2 id="cb-notice-title">${icon('note',18)} ประกาศห้อง</h2><p>${esc(room.notice)}</p></div>
       ${Number.isFinite(room.updated) ? `<p class="small muted">อัปเดต ${esc(when(room.updated,true))}</p>` : ''}</section>` : ''}
+    ${slot}
     <section class="cb-tools" aria-label="เครื่องมือของห้อง">
       <div><p class="cb-live-status">${icon('live',19)} <strong>${live.active ? (teacher ? 'กำลังเปิดรับผลสด' : 'เชื่อมต่อห้องสดแล้ว') : 'ฝึกในห้องนี้ได้แบบออฟไลน์'}</strong></p>
       <p class="small muted">${live.active ? 'สถานะการรับผลจะแสดงในแต่ละงาน' : teacher ?
@@ -6528,7 +6853,7 @@ function cbHeader(room,live) {
       ${teacher ? cbLink('#classes/invite','ลิงก์เชิญและ QR','team') + cbLink('#classes/backup','สำรองห้อง','download') +
         cbLink('#data/results','ไฟล์ผล','file') :
         cbLink('#progress','พัฒนาการของฉัน','chart') + cbLink('#sim','ศูนย์ฝึกสถานการณ์','stethoscope')}
-    </div><p class="small muted">ใช้ชื่อและรหัสสมมติ กิจกรรมนี้ใช้เพื่อการเรียนรู้</p></details>`;
+    </div><p class="small muted">กิจกรรมนี้ใช้เคสสมมติเพื่อการเรียนรู้ ไม่ใช้ดูแลผู้ป่วยจริง</p></details>`;
 }
 
 function cbTaskCard(task,status,roster) {
@@ -6554,9 +6879,9 @@ function cbTaskCard(task,status,roster) {
       ${mode === 'debate' ? cbLink('#pair/' + encodeURIComponent(c.id),'อภิปรายสองเครื่อง','team') : ''}</div></li>`;
 }
 
-function cbRosterTables(roster,tasks) {
+function cbRosterTables(roster,tasks,nameOf) {
   if (!roster.length) return '<p class="cb-empty">ยังไม่มีผู้เรียนออนไลน์หรือผลที่ได้รับในห้องนี้</p>';
-  const code = row => row.hasResults ? cbLink('#professor/' + row.id,row.id) : `<strong>${esc(row.id)}</strong>`;
+  const code = row => row.hasResults ? cbLink('#professor/' + row.id,nameOf?.(row.id) || row.id) : `<strong>${esc(nameOf?.(row.id) || row.id)}</strong>`;
   if (!tasks.length) return `<ul class="cb-roster-list">${roster.map(row => `<li>${code(row)}${row.online ? ' · ออนไลน์' : ''}</li>`).join('')}</ul>`;
   const groups = [];
   for (let i = 0; i < tasks.length; i += 4) {
@@ -6574,7 +6899,7 @@ function cbRosterTables(roster,tasks) {
   return groups.join('');
 }
 
-function classBoardView(ctx) {
+function classBoardView(ctx,{hero = '',slot = ''} = {}) {
   const room = ctx.classroom;
   if (!room || !Object.hasOwn(cbRoles,room.role)) return `<div class="wrap page cb-board">
     <h1>เลือกห้องเรียนก่อน</h1><p>เมื่อเข้าห้องแล้ว งานและประกาศของห้องจะปรากฏที่นี่</p>
@@ -6587,7 +6912,7 @@ function classBoardView(ctx) {
   const receipts = ctx.receivedIds instanceof Set ? ctx.receivedIds : new Set();
   const statuses = teacher ? [] : tasks.map(task => cbStatus(task,ctx.profile?.attempts,now,receipts));
   return `<div class="wrap page cb-board">
-    ${cbHeader(room,live)}
+    ${cbHeader(room,live,hero,slot)}
     <section class="cb-work" aria-labelledby="cb-work-title"><header class="cb-work-head">
       <div><h2 id="cb-work-title">งานในห้อง</h2><p class="small muted">กำหนดส่งนับถึงสิ้นวันตามเวลาไทย ใช้ติดตามการส่งงาน</p></div>
       <div class="actions"><p class="cb-quantity">${teacher ? tasks.length + ' งาน · ' + roster.length + ' ผู้เรียน' :
@@ -6599,14 +6924,626 @@ function classBoardView(ctx) {
           ${cbLink(teacher ? '#classes/edit' : '#sim',teacher ? 'มอบหมายงาน' : 'เลือกเคสฝึก','arrow','btn alt')}</div>`}
     </section>
     ${teacher ? `<details class="cb-details cb-roster" id="cb-roster"><summary>ความคืบหน้ารายรหัส · ${roster.length} คน</summary>
-      <p class="small muted">ฐานรวมรหัสที่มีผลในห้องและผู้เรียนที่ออนไลน์แล้ว</p>${cbRosterTables(roster,tasks)}</details>` : ''}
+      <p class="small muted">ฐานรวมรหัสที่มีผลในห้องและผู้เรียนที่ออนไลน์แล้ว</p>${cbRosterTables(roster,tasks,ctx.nameOf)}</details>` : ''}
   </div>`;
 }
 
 return { classBoardView };
 })();
-// qr-library.js
+// level-view.js
+const part16 = (()=>{
+const { esc, href, icon, portrait, skillName, modeName, when } = part6;
+const { attain, missedPoints, skillTip, sourceOf } = part12;
+const { report, learningReviewDate } = part2;
+const { prAnalyze } = part17;
+const { findCase, cases } = part1;
+const { classBoardView } = part18;
+
+
+
+
+
+
+// The same calculation feeds both dashboards: a student and a teacher never see two different levels for one result.
+const shelf=new WeakMap();
+function resultOf(ctx,profile){
+  const day=learningReviewDate(ctx.now);
+  const kept=shelf.get(profile);
+  if(kept?.day===day)return kept.result;
+  const result=report(cases,profile,prAnalyze,ctx.now);
+  shelf.set(profile,{day,result});return result;
+}
+const seatTitle=s=>'เลขที่ '+s.no+(s.label?' · '+s.label:'');
+const hue=i=>'lv-hue-'+i%6;
+const levelName=(course,n)=>n<0?'ยังไม่มีผล':course.levels[n].name;
+// Too few cases to call it a level yet: say so next to the name.
+const nowText=a=>a.early?'ระดับเบื้องต้น':'ระดับตอนนี้';
+const pctText=v=>Number.isFinite(v)?String(v).replace(/\.0$/,'')+'%':'–';
+const tagSource=course=>`<span class="lv-tag">${sourceOf(course)==='template'?'เกณฑ์ตามแบบ Course':'เกณฑ์ที่อาจารย์กำหนด'}</span>`;
+const stateText=o=>o.state==='met'?'บรรลุเป้าหมาย':o.state==='none'?'ยังไม่มีผล':o.state==='more'?'ต้องฝึกอีก '+o.missing+' เคส':'ขาดอีก '+pctText(o.gap);
+
+function ring(done,total,label){
+  const r=34,len=2*Math.PI*r,part=total?done/total:0;
+  return `<span class="lv-ring" role="img" aria-label="${esc(label)}"><svg viewBox="0 0 84 84" width="84" height="84" aria-hidden="true"><circle cx="42" cy="42" r="${r}" class="lv-ring-track"/>${part?`<circle cx="42" cy="42" r="${r}" class="lv-ring-fill" stroke-dasharray="${(len*part).toFixed(1)} ${len.toFixed(1)}" transform="rotate(-90 42 42)"/>`:''}</svg><b aria-hidden="true">${done}<small>/${total}</small></b></span>`;
+}
+function ladder(course,o){
+  const text=`ระดับตอนนี้ ${levelName(course,o.level)} เป้าหมาย ${course.levels[o.target].name}`;
+  return `<span class="lv-ladder" role="img" aria-label="${esc(text)}">${course.levels.map((l,i)=>`<i class="${i<=o.level?'on':''} ${i===o.target?'goal':''}">${i===o.target?icon('flag',15):''}</i>`).join('')}</span>`;
+}
+function objectiveRow(course,o){
+  return `<li class="lv-objective lv-${o.state}"><div class="lv-objective-text"><strong>${esc(o.text)}</strong>
+    <span class="muted small">${esc(skillName[o.skill])} · จาก ${o.n} เคส</span></div>
+    <div class="lv-objective-level">${ladder(course,o)}<p class="small"><b>${esc(levelName(course,o.level))}</b>${o.n?' '+pctText(o.value):''} <span class="muted">→ เป้าหมาย ${esc(course.levels[o.target].name)} ${o.goal}%</span></p></div>
+    <span class="lv-state">${icon(o.state==='met'?'checkcircle':o.state==='gap'?'target':'clock',17)} ${esc(stateText(o))}</span></li>`;
+}
+function levelKey(course){
+  return `<ul class="lv-key" aria-label="เกณฑ์ระดับ">${course.levels.map((l,i)=>`<li><i class="lv-dot lv-l${i}"></i>${esc(l.name)} <span class="muted">ตั้งแต่ ${l.min}%</span></li>`).join('')}</ul>`;
+}
+function nextLink(a,label='ฝึกต่อ',style='btn'){
+  if(!a.next)return '';
+  const c=findCase(a.next.caseId);
+  return `<a class="${style}" href="${href('sim/'+c.id+'/patient')}">${label}: ${esc(c.title)} ${icon('arrow',18)}</a>`;
+}
+function courseCard(a,i){
+  const c=a.course;
+  return `<li class="lv-course ${hue(i)}"><div class="lv-course-top"><span>${esc(c.code||'รายวิชา')}</span>${a.state==='done'?`<b>${icon('checkcircle',17)} ครบเป้าหมาย</b>`:''}</div>
+    <div class="lv-course-body"><div><h3><a href="${href('course/'+c.id)}">${esc(c.title)}</a></h3>
+    <p class="small muted">ฝึกแล้ว ${a.practised}/${a.cases} เคส</p><p class="lv-now">${nowText(a)} <b>${esc(levelName(c,a.level))}</b></p></div>
+    ${ring(a.met,a.total,'บรรลุ '+a.met+' จาก '+a.total+' วัตถุประสงค์')}</div>
+    <p class="lv-course-foot"><span>บรรลุ ${a.met} จาก ${a.total} วัตถุประสงค์</span><a href="${href('course/'+c.id)}">ดูรายวิชา ${icon('arrow',16)}</a></p></li>`;
+}
+function successBoard(ctx){
+  const all=ctx.classroom.courses.map(c=>attain(c,ctx.report));
+  if(!all.length)return '';
+  const met=all.reduce((n,a)=>n+a.met,0),total=all.reduce((n,a)=>n+a.total,0);
+  const focus=all.flatMap(a=>a.focus.map(o=>({a,o}))).sort((x,y)=>Number(y.o.state==='gap')-Number(x.o.state==='gap')||(y.o.gap||0)-(x.o.gap||0)).slice(0,3);
+  const won=all.flatMap(a=>a.objectives.filter(o=>o.state==='met').map(o=>({a,o})));
+  return `<section class="lv-block" aria-labelledby="lv-courses"><div class="lv-head"><h2 id="lv-courses">รายวิชาที่คุณมีสิทธิ์เรียน <span>${all.length}</span></h2></div>
+    <ul class="lv-courses">${all.map(courseCard).join('')}</ul></section>
+    <section class="lv-block lv-success" aria-labelledby="lv-success"><div class="lv-head"><div><h2 id="lv-success">ความสำเร็จของฉัน</h2><p class="muted">เทียบกับเป้าหมายที่อาจารย์กำหนดหรือรายวิชาวางไว้</p></div>
+      <p class="lv-score"><b>${met}</b> จาก ${total} วัตถุประสงค์</p></div>
+      <span class="lv-progress" aria-hidden="true"><i style="width:${total?met/total*100:0}%"></i></span>
+      <div class="lv-two"><div><h3>${icon('checkcircle',20)} ทำได้ตามเป้าหมายแล้ว</h3>${won.length?`<ul class="lv-plain">${won.slice(0,5).map(({a,o})=>`<li><b>${esc(o.text)}</b><span class="muted small">${esc(a.course.title)} · ${esc(levelName(a.course,o.level))}</span></li>`).join('')}</ul>${won.length>5?`<p class="small muted">และอีก ${won.length-5} ข้อ</p>`:''}`:`<p class="muted">${all.some(a=>a.practised)?'ฝึกเพิ่มอีกนิด เมื่อมีผลมากพอ ความสำเร็จจะขึ้นตรงนี้':'เริ่มเคสแรก แล้วความสำเร็จจะขึ้นตรงนี้'}</p>`}</div>
+      <div><h3>${icon('target',20)} ก้าวต่อไป</h3>${focus.length?`<ul class="lv-plain">${focus.map(({a,o})=>`<li><b>${esc(o.text)}</b><span class="small lv-state">${esc(stateText(o))}</span><span class="muted small">${esc(skillTip[o.skill])}</span><a class="small" href="${href('course/'+a.course.id)}">${esc(a.course.title)}</a></li>`).join('')}</ul>`:'<p>ครบทุกเป้าหมายแล้ว ลองเคสที่ยากขึ้นหรือทบทวนให้แม่นขึ้นได้</p>'}</div></div>
+    </section>`;
+}
+function studentRoom(ctx){
+  const room=ctx.classroom,all=room.courses.map(c=>attain(c,ctx.report));
+  const pick=all.filter(a=>a.next).sort((a,b)=>Number(b.state==='going')-Number(a.state==='going'))[0];
+  const old=ctx.oldWork;
+  const hero=`<header class="lv-hero"><div class="stack"><p class="eyeline">${icon('book',19)} ห้องนักศึกษา · เลขที่ ${room.seat.no}</p><h1>${esc(room.name)}</h1><p>ผู้สอน · ${esc(room.teacher)}</p>
+    <div class="actions">${pick?nextLink(pick,pick.practised?'ฝึกต่อ':'เริ่มเคสแรก'):`<a class="btn" href="#sim">${icon('stethoscope',18)} เลือกเคสฝึก</a>`}<a class="btn alt" href="#enter">เปลี่ยนรหัส</a></div></div>
+    <img src="./mentor.webp" alt="" class="lv-hero-art"></header>
+    ${old?`<div class="notice actions"><p>พบผลฝึก ${old} รอบที่ทำในเครื่องนี้ก่อนมีรหัส หากเป็นของคุณ ย้ายมาไว้กับรหัสนี้ได้</p><button class="btn small" data-act="ac-adopt">ย้ายผลเดิมมา</button></div>`:''}`;
+  const hand=room.hosted?`<div class="notice actions"><p>เครื่องนี้มีห้องของอาจารย์อยู่ด้วย ส่งผลให้อาจารย์ได้ทันทีโดยไม่ต้องเชื่อมสด</p><button class="btn small" data-act="ac-handin">${icon('send',17)} ส่งผลให้อาจารย์ในเครื่องนี้</button></div>`:'';
+  const none=room.courses.length?'':'<p class="notice">อาจารย์ยังไม่ได้ให้สิทธิ์รายวิชากับรหัสนี้ ทำงานที่มอบหมายด้านล่างได้ก่อน</p>';
+  return classBoardView(ctx,{hero,slot:successBoard(ctx)+none+hand});
+}
+function coursePage(ctx){
+  const room=ctx.classroom,course=room?.courses?.find(c=>c.id===ctx.parts[1]);
+  if(!course)return `<div class="wrap page stack"><h1>ไม่พบรายวิชานี้</h1><p>รหัสนี้อาจยังไม่มีสิทธิ์ในรายวิชา <a href="#class">กลับห้องเรียน</a></p></div>`;
+  const a=attain(course,ctx.report),index=room.courses.indexOf(course);
+  const best=new Map(ctx.report.latest.map(r=>[r.caseId,r]));
+  return `<div class="wrap page stack lv-page ${hue(index)}"><a class="cr-back" href="#class">${icon('back',18)} กลับห้องเรียน</a>
+    <header class="lv-course-hero"><div class="stack"><p class="eyeline">${esc(course.code||'รายวิชา')} ${tagSource(course)}</p><h1>${esc(course.title)}</h1>
+    <p>${nowText(a)} <b>${esc(levelName(course,a.level))}</b>${a.value!==null?' · เฉลี่ย '+pctText(a.value):''} · ฝึกแล้ว ${a.practised}/${a.cases} เคส</p>
+    <div class="actions">${nextLink(a,a.next?.why==='retry'?'ฝึกซ้ำ':'ฝึกต่อ')||`<p class="lv-state">${icon('checkcircle',20)} ครบทุกเป้าหมายแล้ว</p>`}</div></div>
+    ${ring(a.met,a.total,'บรรลุ '+a.met+' จาก '+a.total+' วัตถุประสงค์')}</header>
+    <section><h2>วัตถุประสงค์และระดับของฉัน</h2>${levelKey(course)}<ul class="lv-objectives">${a.objectives.map(o=>objectiveRow(course,o)).join('')}</ul>
+    <p class="small muted">คิดจากรอบล่าสุดของแต่ละเคสที่ฝึกคนเดียว (ผู้ป่วยเสมือนหรือผู้ป่วยเงียบ) ต้องมีผลอย่างน้อย ${course.evidence} เคสจึงสรุปว่าบรรลุ</p></section>
+    <section><h2>เคสในรายวิชา</h2><ul class="lv-cases">${course.caseIds.map(id=>{
+      const c=findCase(id),r=best.get(id);
+      return `<li>${portrait(c,56)}<div><h3>${esc(c.title)}</h3><p class="small muted">${esc(c.field)} · ระดับความยาก ${c.level}${r?' · ล่าสุด '+esc(when(r.at)):''}</p></div>
+      <div class="actions">${r?`<a href="${href('result/'+r.attemptId)}">ดูผล</a>`:''}<a class="btn small ${r?'alt':''}" href="${href('sim/'+id+'/patient')}" aria-label="${r?'ฝึกอีกครั้ง':'เริ่มฝึก'} ${esc(c.title)}">${r?'ฝึกอีกครั้ง':'เริ่มฝึก'}</a></div></li>`;
+    }).join('')}</ul></section></div>`;
+}
+
+// Teacher dashboard
+function classLevels(ctx,course){
+  const got=new Map(ctx.faculty.learners.map(p=>[p.id,p]));
+  return ctx.classroom.roster.filter(s=>!s.off&&s.courses.includes(course.id)).map(seat=>{
+    const profile=got.get(seat.id);
+    return {seat,result:attain(course,profile?resultOf(ctx,profile):null)};
+  });
+}
+const urgency=r=>r.result.state==='none'?-1:r.result.focus.reduce((n,o)=>n+(o.state==='gap'?100+(o.gap||0):1),0);
+function needText(a){
+  if(a.state==='none')return 'ยังไม่มีผลที่ส่งเข้ามา';
+  if(!a.focus.length)return 'ครบเป้าหมาย ให้เคสท้าทายขึ้นได้';
+  const gaps=a.focus.filter(o=>o.state==='gap');
+  if(gaps.length)return gaps.slice(0,2).map(o=>skillName[o.skill]+' '+stateText(o)).join(' · ');
+  return a.focus.slice(0,2).map(o=>skillName[o.skill]+' '+stateText(o)).join(' · ');
+}
+function spread(course,rows,o){
+  const counts=[0,0,0,0,0];
+  for(const r of rows)counts[r.result.objectives[o.index].level+1]++;
+  const met=rows.filter(r=>r.result.objectives[o.index].state==='met').length;
+  const names=['ยังไม่มีผล',...course.levels.map(l=>l.name)];
+  return `<li><div class="lv-spread-text"><strong>${esc(o.text)}</strong><span class="small muted">เป้าหมาย ${esc(course.levels[o.target].name)} · บรรลุ ${met}/${rows.length} คน</span></div>
+    <div class="lv-spread" role="img" aria-label="${esc(names.map((n,i)=>n+' '+counts[i]+' คน').join(', '))}">${counts.map((n,i)=>n?`<i class="lv-l${i-1}" style="flex-grow:${n}">${n}</i>`:'').join('')}</div></li>`;
+}
+function levelsPage(ctx){
+  const room=ctx.classroom,kind=ctx.parts[1],key=ctx.parts[2];
+  if(kind==='p')return personPage(ctx,key);
+  const tools=`<div class="actions"><a href="#courses">${icon('edit',17)} แก้เกณฑ์รายวิชา</a><a href="#codes">${icon('lock',17)} รหัสและสิทธิ์</a></div>`;
+  if(!room.courses.length)return `<div class="wrap page stack"><h1>ระดับของนักศึกษา</h1><p>สร้างรายวิชาและวัตถุประสงค์ก่อน ระบบจึงสรุประดับรายคนได้</p><p><a class="btn" href="#courses">${icon('plus',18)} สร้างรายวิชา</a></p></div>`;
+  const course=room.courses.find(c=>c.id===key)||room.courses[0];
+  const rows=classLevels(ctx,course),withResult=rows.filter(r=>r.result.state!=='none');
+  const done=rows.filter(r=>r.result.state==='done').length,help=withResult.filter(r=>r.result.focus.some(o=>o.state==='gap')).length;
+  const sorted=[...rows].sort((a,b)=>urgency(b)-urgency(a)||a.seat.no-b.seat.no);
+  const first=attain(course,null),known=new Set(room.roster.map(s=>s.id)),outside=ctx.faculty.learners.filter(p=>!known.has(p.id)).length;
+  const weakest=withResult.length?first.objectives.map(o=>({o,miss:withResult.filter(r=>r.result.objectives[o.index].state==='gap').length})).sort((a,b)=>b.miss-a.miss)[0]:null;
+  return `<div class="wrap page stack lv-page"><a class="cr-back" href="#class">${icon('back',18)} กลับห้องเรียน</a>
+    <header class="lv-head"><div><p class="eyeline">${icon('chart',19)} Dashboard อาจารย์ · ${esc(room.name)}</p><h1>แต่ละคนถึงระดับไหนแล้ว</h1></div>${tools}</header>
+    <nav class="lv-tabs" aria-label="เลือกรายวิชา">${room.courses.map(c=>`<a href="${href('levels/c/'+c.id)}"${c===course?' aria-current="page"':''}>${esc(c.code?c.code+' · '+c.title:c.title)}</a>`).join('')}</nav>
+    <dl class="lv-stats"><div><dt>มีสิทธิ์เรียน</dt><dd>${rows.length} <small>คน</small></dd></div><div><dt>ส่งผลแล้ว</dt><dd>${withResult.length} <small>คน</small></dd></div><div class="lv-good"><dt>ครบทุกเป้าหมาย</dt><dd>${done} <small>คน</small></dd></div><div class="lv-warn"><dt>มีจุดที่ต้องช่วย</dt><dd>${help} <small>คน</small></dd></div></dl>
+    ${outside?`<p class="notice">มีผล ${outside} รายการจากรหัสที่ไม่ได้อยู่ในห้องนี้ เช่น ผลก่อนเริ่มใช้รหัส ดูได้ที่ <a href="#professor">ภาพรวมอาจารย์</a></p>`:''}
+    <section class="lv-block"><h2>ระดับของทั้งห้อง ตามวัตถุประสงค์</h2>${levelKey(course)}
+      ${weakest?.miss?`<p class="notice warn">จุดที่ควรสอนเสริมก่อน: <b>${esc(weakest.o.text)}</b> ยังไม่ถึงเป้าหมาย ${weakest.miss} คน · ${esc(skillTip[weakest.o.skill])}</p>`:''}
+      ${rows.length?`<ul class="lv-spreads">${first.objectives.map(o=>spread(course,rows,o)).join('')}</ul>`:'<p>ยังไม่มีรหัสที่ได้สิทธิ์ในรายวิชานี้ <a href="#codes">ให้สิทธิ์ในหน้ารหัส</a></p>'}</section>
+    ${rows.length?`<section class="lv-block"><div class="lv-head"><div><h2>รายบุคคล</h2><p class="muted small">เรียงคนที่ควรช่วยก่อนไว้ด้านบน กดชื่อเพื่อดูรายละเอียด</p></div><button class="btn alt small" data-act="ac-levels-csv" data-id="${course.id}">${icon('download',17)} ดาวน์โหลดตาราง</button></div>
+      <table class="lv-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">นักศึกษา</th><th role="columnheader" scope="col">ระดับรวม</th><th role="columnheader" scope="col">บรรลุ</th><th role="columnheader" scope="col">ต้องปรับปรุง</th></tr></thead>
+      <tbody role="rowgroup">${sorted.map(({seat,result:a})=>`<tr role="row"><th role="rowheader" scope="row"><a href="${href('levels/p/'+seat.id)}">${esc(seatTitle(seat))}</a></th>
+        <td role="cell"><span class="lv-level lv-l${a.level}">${esc(levelName(course,a.level))}</span>${a.value!==null?` <span class="small muted">${pctText(a.value)}${a.early?' · ผลยังน้อย':''}</span>`:''}</td>
+        <td role="cell"><span class="lv-mini" aria-hidden="true">${a.objectives.map(o=>`<i class="lv-${o.state}"></i>`).join('')}</span>${a.met}/${a.total}</td>
+        <td role="cell" class="${a.state==='done'?'lv-okay':''}">${esc(needText(a))}</td></tr>`).join('')}</tbody></table></section>`:''}
+    <p class="small muted">ผลมาจากรายการที่เครื่องอาจารย์ได้รับแล้วเท่านั้น ใช้คุยเพื่อการเรียนรู้ ไม่ใช่ผลรับรองความสามารถทางคลินิก</p></div>`;
+}
+function personPage(ctx,id){
+  const room=ctx.classroom,seats=room.roster.filter(s=>!s.off),seat=seats.find(s=>s.id===id);
+  if(!seat)return `<div class="wrap page stack"><h1>ไม่พบนักศึกษาคนนี้</h1><p><a href="#levels">กลับไป Dashboard</a></p></div>`;
+  const profile=ctx.faculty.learners.find(p=>p.id===id),result=profile?resultOf(ctx,profile):null;
+  const list=room.courses.filter(c=>seat.courses.includes(c.id)).map(c=>attain(c,result));
+  const at=seats.indexOf(seat),near=(s,label)=>s?`<a href="${href('levels/p/'+s.id)}">${label} ${esc(seatTitle(s))}</a>`:'';
+  const met=list.reduce((n,a)=>n+a.met,0),total=list.reduce((n,a)=>n+a.total,0);
+  return `<div class="wrap page stack lv-page"><a class="cr-back" href="#levels">${icon('back',18)} กลับไปดูทั้งห้อง</a>
+    <header class="lv-course-hero"><div class="stack"><p class="eyeline">${icon('user',19)} รายบุคคล · ${esc(id)}</p><h1>${esc(seatTitle(seat))}</h1>
+      <p>${profile?`ฝึก ${result.counts.attempts} รอบ · ส่งผลล่าสุด ${esc(when(Math.max(0,...profile.attempts.map(x=>x.at))||NaN,true))}`:'ยังไม่มีผลที่ส่งเข้ามา'}</p>
+      <div class="actions">${profile?`<a class="btn" href="${href('professor/'+id)}">${icon('speech',18)} ดูคำตอบและส่งคำแนะนำ</a>`:`<a class="btn" href="#codes">${icon('lock',18)} ส่งรหัสให้นักศึกษา</a>`}</div></div>
+      ${ring(met,total,'บรรลุ '+met+' จาก '+total+' วัตถุประสงค์')}</header>
+    ${list.length?list.map((a,i)=>`<section class="lv-block ${hue(room.courses.indexOf(a.course))}"><div class="lv-head"><div><p class="eyeline">${esc(a.course.code||'รายวิชา')} ${tagSource(a.course)}</p><h2>${esc(a.course.title)}</h2></div>
+        <p class="lv-score">${a.early?'ระดับเบื้องต้น':'ระดับรวม'} <b class="lv-level lv-l${a.level}">${esc(levelName(a.course,a.level))}</b></p></div>
+        <ul class="lv-objectives">${a.objectives.map(o=>objectiveRow(a.course,o)).join('')}</ul>${advice(a)}</section>`).join(''):'<p>รหัสนี้ยังไม่มีสิทธิ์ในรายวิชาใด <a href="#codes">กำหนดสิทธิ์</a></p>'}
+    <nav class="actions lv-near" aria-label="นักศึกษาคนอื่น">${near(seats[at-1],'ก่อนหน้า:')}${near(seats[at+1],'ถัดไป:')}</nav></div>`;
+}
+function advice(a){
+  if(a.state==='none')return '<p class="muted">เมื่อได้รับผล ระบบจะสรุปจุดที่ต้องปรับปรุงให้ตรงนี้</p>';
+  const gaps=a.focus.filter(o=>o.state==='gap');
+  if(!gaps.length)return a.focus.length?'<p class="notice">ยังไม่มีจุดอ่อนชัดเจน ให้ฝึกเพิ่มจนมีผลพอสรุปก่อน</p>':'<p class="notice">ครบทุกเป้าหมายแล้ว มอบหมายเคสที่ท้าทายขึ้นได้</p>';
+  return `<div class="lv-advice"><h3>${icon('bulb',20)} ต้องปรับปรุงอะไร</h3><ul>${gaps.map(o=>{
+    const points=o.weak.slice(0,3).map(r=>({c:findCase(r.caseId),list:missedPoints(r,o.skill).slice(0,3)})).filter(x=>x.list.length);
+    return `<li><strong>${esc(skillName[o.skill])}</strong> ${esc(skillTip[o.skill])}
+      ${points.length?`<ul>${points.map(p=>`<li><span class="muted">${esc(p.c.title)}:</span> ${o.skill==='history'||o.skill==='exam'?'ยังไม่ได้เปิดประเด็น':'ควรเลือก'} “${p.list.map(esc).join('” · “')}”</li>`).join('')}</ul>`:''}</li>`;
+  }).join('')}</ul>${a.next?`<p>เคสที่แนะนำให้ฝึกต่อ: <b>${esc(findCase(a.next.caseId).title)}</b> (${a.next.why==='retry'?'ฝึกซ้ำ':'ยังไม่เคยฝึก'})</p>`:''}</div>`;
+}
+function levelsTable(ctx,course){
+  const head=['เลขที่','ชื่อเล่นหรือเลขอ้างอิง','รหัสผู้ฝึก','ระดับรวม','คะแนนเฉลี่ย','บรรลุ','วัตถุประสงค์ทั้งหมด',...course.objectives.flatMap((o,i)=>['ข้อ '+(i+1)+' '+o.text,'สถานะข้อ '+(i+1)]),'ต้องปรับปรุง'];
+  const rows=classLevels(ctx,course).map(({seat,result:a})=>[seat.no,seat.label,seat.id,levelName(course,a.level)+(a.early?' (เบื้องต้น)':''),a.value??'',a.met,a.total,...a.objectives.flatMap(o=>[levelName(course,o.level)+(o.n?' '+pctText(o.value):''),stateText(o)]),needText(a)]);
+  return [head,...rows];
+}
+
+return { seatTitle, stateText, successBoard, studentRoom, coursePage, classLevels, needText, levelsPage, levelsTable };
+})();
+// access-action.js
 const part15 = (()=>{
+const { cleanCode, makeCode, makeSeats, seatKey, showCode, teacherHash, thaiTyped } = part11;
+const { classInvite, readClassBackup } = part8;
+const { cleanCourse, newCourseId, templateOf, courseLimit, courseTemplates } = part12;
+const { combineResults, parseData, shareResults, uid } = part7;
+const { levelsTable } = part16;
+
+
+
+
+
+const tries=new Map();
+const setupLimit='ตั้งรหัสอาจารย์เป็น A–Z และ 0–9 อย่างน้อย 6 ตัว';
+function teacherCodeOf(text){
+  const code=cleanCode(text);
+  if(thaiTyped(text))throw Error('แป้นพิมพ์เป็นภาษาไทยอยู่ สลับเป็นภาษาอังกฤษก่อน');
+  if(code.length<6||code.length>20)throw Error(setupLimit);
+  return code;
+}
+// Codes, courses and rights for a room. Returns the private fields that only this device keeps.
+async function roomAccess(classId,{teacherCode,seats,plans}){
+  const courses=plans.map(id=>cleanCourse(templateOf(id)));
+  const [key,roster]=await Promise.all([teacherHash(teacherCode,classId),makeSeats(seats,classId,courses.map(c=>c.id))]);
+  return {gate:true,teacherKey:key,courses,roster};
+}
+function accessFields(form){
+  const data=new FormData(form);
+  return {teacherCode:teacherCodeOf(data.get('teacherCode')),seats:Number(data.get('seats')),plans:data.getAll('plan')};
+}
+function fail(message){
+  const box=document.getElementById('ac-code-error')||document.getElementById('ac-course-error');
+  if(!box)return false;
+  box.hidden=!message;box.textContent=message;return true;
+}
+async function work(ctx,form,fn){
+  const button=form?.querySelector('button.btn:not([type=button])');
+  if(button?.disabled)return;
+  if(button)button.disabled=true;
+  fail('');
+  try{await fn()}
+  catch(error){const text=error?.message||'ทำรายการไม่สำเร็จ ลองอีกครั้ง';if(!fail(text))ctx.say(text);else if(form?.dataset.submit==='ac-course-save')document.getElementById('ac-course-error').focus()}
+  finally{if(button)button.disabled=false}
+}
+async function enter(ctx,role,text){
+  const room=ctx.classroom,id=room.id,record=ctx.rooms.record(id),turn=tries.get(id)||{n:0,until:0};
+  if(Date.now()<turn.until)throw Error('ลองหลายครั้งแล้ว รออีก '+Math.ceil((turn.until-Date.now())/1000)+' วินาที');
+  const code=cleanCode(text);
+  if(thaiTyped(text))throw Error('แป้นพิมพ์เป็นภาษาไทยอยู่ สลับเป็นภาษาอังกฤษแล้วพิมพ์ใหม่');
+  if(code.length<6)throw Error('รหัสสั้นเกินไป ตรวจกับที่ได้รับอีกครั้ง');
+  if(ctx.live.state.status!=='off')throw Error('ปิดการเชื่อมต่อสดก่อนเปลี่ยนรหัส');
+  let pass=null;
+  if(role==='teacher'){
+    const key=await teacherHash(code,id);
+    if(record.role==='teacher'&&key===record.teacherKey)pass={role:'teacher',key};
+  }else{
+    const key=await seatKey(code,id),seats=record.role==='teacher'?record.roster.filter(s=>!s.off):record.seats;
+    if(seats.some(s=>s.tag===key.tag))pass={role:'learner',...key};
+  }
+  if(ctx.classroom?.id!==id)return;
+  if(!pass){
+    turn.n++;if(turn.n%5===0)turn.until=Date.now()+20000;tries.set(id,turn);
+    throw Error(role==='teacher'?'รหัสอาจารย์ไม่ถูกต้อง ตรวจตัวอักษรอีกครั้ง':'ไม่พบรหัสนี้ในห้อง ตรวจตัวอักษร หรือขอลิงก์ห้องฉบับล่าสุดจากอาจารย์');
+  }
+  tries.delete(id);
+  ctx.unlock(id,pass);
+  ctx.go('class');
+  ctx.say(role==='teacher'?'เข้าใช้งานเป็นอาจารย์แล้ว':'เข้าห้องแล้ว ฝึกต่อจากเดิมได้เลย');
+}
+function saveCourse(ctx,form){
+  const data=new FormData(form),fresh=!!form.dataset.fresh,room=ctx.classroom;
+  const objectives=[];
+  for(let i=0;i<courseLimit.objectives;i++){
+    const text=String(data.get('text-'+i)||'').trim();
+    if(text&&!document.getElementById('ac-aim-'+i).hidden)objectives.push({text,skill:data.get('skill-'+i),target:Number(data.get('target-'+i))});
+  }
+  let id=form.dataset.id;
+  if(fresh&&(!id||room.courses.some(c=>c.id===id)))id=newCourseId([...room.courses,...courseTemplates]);
+  const course=cleanCourse({id,title:String(data.get('title')),code:String(data.get('code')),objectives,levels:[0,1,2,3].map(i=>({name:String(data.get('level-'+i)),min:Number(data.get('min-'+i))})),evidence:Number(data.get('evidence')),caseIds:data.getAll('case')});
+  ctx.amend(next=>{
+    if(fresh){
+      next.courses.push(course);
+      if(data.get('everyone'))next.roster.forEach(s=>s.courses.push(course.id));
+    }else next.courses=next.courses.map(c=>c.id===id?course:c);
+  });
+  ctx.go('courses');ctx.say(fresh?'เพิ่มรายวิชาแล้ว':'บันทึกเกณฑ์ใหม่แล้ว Dashboard ปรับตามทันที');
+}
+function copyText(ctx,text,done){
+  const manual=()=>{
+    const area=document.createElement('textarea');
+    area.value=text;area.style.position='fixed';area.style.opacity='0';document.body.append(area);area.select();
+    let ok=false;try{ok=document.execCommand('copy')}catch{}
+    area.remove();ctx.say(ok?done:'คัดลอกอัตโนมัติไม่ได้ ใช้ปุ่มดาวน์โหลดรายการรหัสแทน');
+  };
+  if(navigator.clipboard?.writeText)navigator.clipboard.writeText(text).then(()=>ctx.say(done)).catch(manual);else manual();
+}
+function csv(rows){
+  return '\uFEFF'+rows.map(r=>r.map(v=>{const s=String(v??'');return '"'+(/^[=+\-@\t]/.test(s)&&typeof v!=='number'?"'"+s:s).replaceAll('"','""')+'"'}).join(',')).join('\r\n');
+}
+async function recover(ctx,file){
+  const id=ctx.classroom.id;
+  if(!file||file.size>6000000)throw Error('เลือกไฟล์สำเนาทั้งห้องขนาดไม่เกิน 6 MB');
+  const doc=parseData(await file.text()),{room}=readClassBackup(doc);
+  if(ctx.classroom?.id!==id)return;
+  if(room.id!==id)throw Error('ไฟล์นี้เป็นของห้องอื่น');
+  if(room.role!=='teacher')throw Error('ไฟล์นี้เป็นสำเนาของนักศึกษา ต้องใช้สำเนาของอาจารย์');
+  const record=ctx.rooms.record(id);
+  if(record.role!=='teacher'){
+    const own=ctx.rooms.restoreTeacher(doc);
+    ctx.unlock(id,{role:'teacher',key:own.teacherKey});
+  }else ctx.unlock(id,{role:'teacher',key:record.teacherKey});
+  ctx.go('codes');ctx.say('ยืนยันด้วยไฟล์สำรองแล้ว ตั้งรหัสอาจารย์ใหม่ได้ที่ด้านล่าง');
+}
+function exportName(ctx,kind){return 'MasteryOS-'+kind+'-'+ctx.classroom.id.slice(-5)+'.csv'}
+function accessAction(ctx,act,el){
+  if(!act.startsWith('ac-'))return false;
+  const room=ctx.classroom,no=Number(el.dataset.no),seat=room?.role==='teacher'?room.roster?.find(s=>s.no===no):null;
+  const edit=(fn,quiet)=>{ctx.amend(next=>fn(next.roster.find(s=>s.no===no),next),quiet)};
+  switch(act){
+    case 'ac-enter':work(ctx,el,()=>enter(ctx,el.dataset.role,el.elements.namedItem('code').value));break;
+    case 'ac-recover':if(el.files?.length)work(ctx,null,()=>recover(ctx,el.files[0]));break;
+    case 'ac-lock':work(ctx,null,()=>{ctx.lock();ctx.go('enter')});break;
+    case 'ac-adopt':{
+      const old=ctx.rooms.storeFor(room.id).profile;
+      if(ctx.save(p=>{
+        for(const k of ['attempts','reviews','goals','notes','mentor']){const have=new Set(p[k].map(x=>x.id));p[k]=[...p[k],...structuredClone(old[k]).filter(x=>!have.has(x.id))].sort((a,b)=>a.at-b.at)}
+      })){ctx.render({top:true});ctx.say('ย้ายผลเดิมมาไว้กับรหัสนี้แล้ว')}
+      break;
+    }
+    case 'ac-handin':work(ctx,null,()=>{
+      let added=0;
+      ctx.rooms.storeFor(room.id).mutate('faculty',f=>{const r=combineResults(f,shareResults(ctx.profile));f.learners=r.learners;added=r.added});
+      ctx.rooms.acknowledge(ctx.profile.attempts.map(a=>a.id));
+      ctx.render();ctx.say(added?'ส่งผลใหม่ '+added+' รายการให้อาจารย์แล้ว':'อาจารย์มีผลล่าสุดครบแล้ว');
+    });break;
+    case 'ac-aim-on':{
+      const next=[...el.form.querySelectorAll('.ac-aim')].find(x=>x.hidden);
+      if(next){next.hidden=false;next.querySelector('input').focus()}
+      el.hidden=![...el.form.querySelectorAll('.ac-aim')].some(x=>x.hidden);break;
+    }
+    case 'ac-aim-off':{
+      const row=document.getElementById('ac-aim-'+el.dataset.row);
+      row.hidden=true;row.querySelector('input').value='';
+      const add=document.getElementById('ac-aim-on');add.hidden=false;add.focus();break;
+    }
+    case 'ac-level-name':{
+      const i=Number(el.dataset.row);
+      el.form.querySelectorAll('[name^=target-] option[value="'+i+'"]').forEach(o=>{o.textContent='ระดับ '+(i+1)+' · '+(el.value.trim()||'ระดับ '+(i+1))});break;
+    }
+    case 'ac-course-save':work(ctx,el,()=>saveCourse(ctx,el));break;
+    case 'ac-course-remove':work(ctx,null,()=>{
+      const id=el.dataset.id;
+      ctx.amend(next=>{next.courses=next.courses.filter(c=>c.id!==id);next.roster.forEach(s=>{s.courses=s.courses.filter(x=>x!==id)})});
+      ctx.go('courses');ctx.say('ลบรายวิชาแล้ว ผลฝึกเดิมยังอยู่');
+    });break;
+    case 'ac-setup':work(ctx,el,async()=>{
+      const fields=accessFields(el),add=await roomAccess(room.id,fields);
+      if(ctx.classroom?.id!==room.id)return;
+      ctx.amend(next=>Object.assign(next,add));
+      ctx.state.freshCode=fields.teacherCode;ctx.render({focus:'ac-fresh',top:true});
+    });break;
+    case 'ac-fresh-ok':delete ctx.state.freshCode;ctx.render();break;
+    case 'ac-label':try{edit(s=>{s.label=el.value},true);ctx.say('บันทึกแล้ว')}catch(e){el.value=seat.label;ctx.say(e.message)}break;
+    case 'ac-right':work(ctx,null,()=>{edit(s=>{s.courses=el.checked?[...s.courses,el.value]:s.courses.filter(x=>x!==el.value)});ctx.say('ปรับสิทธิ์เลขที่ '+no+' แล้ว')});break;
+    case 'ac-seat-off':work(ctx,null,()=>{edit(s=>{s.off=true});ctx.live.kick(seat.id);ctx.render();ctx.say('ปิดรหัสเลขที่ '+no+' แล้ว ผลเดิมยังอยู่')});break;
+    case 'ac-seat-on':work(ctx,null,()=>{edit(s=>{s.off=false});ctx.render();ctx.say('เปิดรหัสเลขที่ '+no+' แล้ว')});break;
+    case 'ac-copy-seat':copyText(ctx,'เข้าห้องเรียน '+room.name+'\n1) เปิดลิงก์ '+classInvite(room,location.href)+'\n2) เลือก นักศึกษา แล้วกรอกรหัส '+showCode(seat.code),'คัดลอกลิงก์และรหัสเลขที่ '+no+' แล้ว');break;
+    case 'ac-seats-add':work(ctx,el,async()=>{
+      const data=new FormData(el),count=Number(data.get('count')),picked=data.getAll('course'),made=await makeSeats(count,room.id,picked,room.roster);
+      if(ctx.classroom?.id!==room.id)return;
+      ctx.amend(next=>{
+        if(next.roster.some(s=>made.some(m=>m.no===s.no||m.tag===s.tag||m.id===s.id)))throw Error('มีการเพิ่มรหัสจากอีกแท็บ ลองกดอีกครั้ง');
+        next.roster.push(...made);
+      });
+      ctx.render();ctx.say('เพิ่ม '+count+' รหัสแล้ว');
+    });break;
+    case 'ac-teacher-code':work(ctx,el,async()=>{
+      const code=teacherCodeOf(el.elements.namedItem('code').value),key=await teacherHash(code,room.id);
+      if(ctx.classroom?.id!==room.id)return;
+      ctx.amend(next=>{next.teacherKey=key},true);
+      ctx.state.freshCode=code;ctx.render({focus:'ac-fresh',top:true});ctx.say('เปลี่ยนรหัสอาจารย์แล้ว');
+    });break;
+    case 'ac-codes-csv':if(ctx.download(exportName(ctx,'รหัสนักศึกษา'),csv([['เลขที่','รหัสเข้าห้อง','ชื่อเล่นหรือเลขอ้างอิง','รายวิชาที่เรียนได้','สถานะ'],...room.roster.map(s=>[s.no,showCode(s.code),s.label,room.courses.filter(c=>s.courses.includes(c.id)).map(c=>c.title).join(' / '),s.off?'ปิดแล้ว':'ใช้งาน'])]),'text/csv;charset=utf-8'))ctx.say('ขอดาวน์โหลดรายการรหัสแล้ว เก็บไว้เฉพาะอาจารย์');break;
+    case 'ac-levels-csv':{const course=room.courses.find(c=>c.id===el.dataset.id);if(course&&ctx.download(exportName(ctx,'ระดับนักศึกษา'),csv(levelsTable(ctx,course)),'text/csv;charset=utf-8'))ctx.say('ขอดาวน์โหลดตารางระดับแล้ว');break}
+    case 'ac-print':window.print();break;
+  }
+  return true;
+}
+const freshTeacherCode=()=>makeCode(8);
+
+return { teacherCodeOf, roomAccess, accessFields, csv, accessAction, freshTeacherCode };
+})();
+// classroom-action.js
+const part13 = (()=>{
+const { prepareClass, classBackup, parseInvitation, readClassBackup, classInvite } = part8;
+const { lookupClass } = part14;
+const { parseData, uid } = part7;
+const { accessFields, roomAccess } = part15;
+
+
+
+
+function canChange(ctx,id){
+  if(ctx.live.state.status!=='off'&&ctx.rooms.selected!==id){
+    ctx.say('ปิดการเชื่อมต่อห้องสดเดิมก่อนสลับห้อง เพื่อไม่ให้ส่งผลผิดห้อง');return false;
+  }
+  return true;
+}
+function enter(ctx,id,route='class'){
+  if(!canChange(ctx,id))return;
+  const room=ctx.rooms.record(id);
+  if(room?.archived)ctx.rooms.archive(id,false);
+  ctx.useClass(id);
+  ctx.go(route);
+}
+function copyInput(ctx,name){
+  const field=document.getElementById(name);
+  field.focus();field.select();
+  const fallback=()=>ctx.say('เลือกข้อความไว้แล้ว ใช้คำสั่งคัดลอกในเครื่อง');
+  if(navigator.clipboard?.writeText)navigator.clipboard.writeText(field.value).then(()=>ctx.say('คัดลอกแล้ว')).catch(fallback);
+  else fallback();
+}
+async function find(ctx,code) {
+  const entry=ctx.state.classEntry??={};
+  if(entry.lookup)return;
+  entry.code=code;entry.error='';
+  try{
+    const input=parseInvitation(code);
+    if(input.tasks){ctx.go(classInvite(input).slice(1));return}
+    if(ctx.rooms.record(input.id)){enter(ctx,input.id);return}
+    if(!canChange(ctx,input.id))return;
+    entry.lookup=lookupClass(input.id);ctx.render();
+    const room=await entry.lookup.promise;
+    if(ctx.state.classEntry!==entry)return;
+    entry.lookup=null;
+    ctx.go(classInvite(room).slice(1));
+  }catch(e){
+    if(ctx.state.classEntry!==entry)return;
+    entry.lookup=null;entry.error=e.message;
+    if(ctx.parts[0]==='join'){ctx.go('classes');ctx.say(entry.error)}
+    else ctx.render({focus:'cr-error'});
+  }
+}
+async function restorePreview(ctx,file){
+  delete ctx.state.classImport;
+  const request=ctx.state.classReading={};
+  try{
+    if(!file||file.size>6000000)throw Error('เลือกไฟล์สำเนาทั้งห้องขนาดไม่เกิน 6 MB');
+    const raw=await file.text();
+    if(ctx.state.classReading!==request)return;
+    const doc=parseData(raw);
+    const parsed=readClassBackup(doc);
+    if(ctx.rooms.record(parsed.room.id))throw Error('มีห้องนี้อยู่แล้วในเครื่อง จึงยังไม่แทนที่ข้อมูล');
+    ctx.state.classImport={...parsed,doc};ctx.render({focus:'cr-preview-file'});
+  }catch(e){if(ctx.state.classReading===request){ctx.render({focus:'cr-file'});ctx.say(e.message)}}
+}
+async function save(ctx,form){
+  const editing=ctx.parts[1]==='edit';
+  const prior=editing?ctx.classroom:null;
+  if(editing&&prior?.role!=='teacher')throw Error('เฉพาะผู้สอนในห้องนี้');
+  if(!editing&&!canChange(ctx,'new'))return;
+  const data=new FormData(form);
+  const tasks=data.getAll('task').map(caseId=>({caseId,mode:data.get('mode-'+caseId),due:data.get('due-'+caseId)}));
+  const fields={name:data.get('name').trim(),teacher:data.get('teacher').trim(),notice:data.get('notice').trim(),tasks};
+  if(!fields.name||!fields.teacher)throw Error('กรอกชื่อห้องและชื่อเรียกอาจารย์ก่อนบันทึก');
+  if(!editing){
+    const codes=accessFields(form),id=uid().slice(0,20);
+    Object.assign(fields,{id},await roomAccess(id,codes));fields.fresh=codes.teacherCode;
+  }
+  const next=prepareClass(fields,prior,ctx.now);
+  const saved=ctx.rooms.writeLesson(next,editing?Number(form.dataset.version):undefined);
+  if(editing)ctx.live.lessonChanged();
+  if(!editing){
+    const c=saved;ctx.useClass(c.id);ctx.unlock(c.id,{role:'teacher',key:c.teacherKey});
+    ctx.state.freshCode=fields.fresh;ctx.go('codes');
+  }else enter(ctx,saved.id);
+  ctx.say(editing?'บันทึกงานแล้ว ส่งลิงก์ใหม่ให้ผู้เรียนที่ไม่ได้เชื่อมสด':'สร้างห้องเรียนแล้ว');
+}
+function leaveClassPage(ctx){
+  ctx.state.classEntry?.lookup?.cancel();
+  delete ctx.state.classEntry;
+  delete ctx.state.classReading;
+  delete ctx.state.classImport;
+}
+function classroomAction(ctx,act,el){
+  if(!act.startsWith('cr-'))return false;
+  try{
+    const c=ctx.classroom;
+    const id=el.dataset.id;
+    switch(act){
+      case 'cr-open':enter(ctx,id);break;
+      case 'cr-private':enter(ctx,'','home');break;
+      case 'cr-archive':case 'cr-unarchive':
+        ctx.rooms.archive(id,act==='cr-archive');ctx.render({focus:'cr-code'});
+        ctx.say(act==='cr-archive'?'ย้ายไปคลังห้องที่ซ่อนแล้ว ข้อมูลเดิมยังอยู่':'นำห้องกลับมาแล้ว');break;
+      case 'cr-find':find(ctx,el.elements.namedItem('code').value);break;
+      case 'cr-lookup':find(ctx,id);break;
+      case 'cr-enroll':{
+        const input=parseInvitation(location.hash);
+        if(!input.tasks||!canChange(ctx,input.id))break;
+        const room=ctx.rooms.enroll(input);
+        enter(ctx,room.id);
+        break;
+      }
+      case 'cr-task':{
+        const options=document.getElementById('cr-options-'+el.dataset.case);
+        options.hidden=!el.checked;
+        document.getElementById('cr-task-count').textContent='เลือก '+el.form.querySelectorAll('[name=task]:checked').length+' เคส';
+        break;
+      }
+      case 'cr-save':{
+        const button=document.getElementById('cr-save');
+        if(button.disabled)break;
+        button.disabled=true;
+        save(ctx,el).catch(error=>ctx.say(error.message||'ยังบันทึกไม่สำเร็จ')).finally(()=>{button.disabled=false});break;
+      }
+      case 'cr-copy':copyInput(ctx,'cr-invite');break;
+      case 'cr-copy-code':copyInput(ctx,'cr-invite-code');break;
+      case 'cr-qr-download':ctx.download('MasteryOS-QR-'+c.id.slice(-5)+'.svg',document.getElementById('cr-qr').outerHTML,'image/svg+xml');break;
+      case 'cr-export':{
+        const backup=JSON.stringify(classBackup(c,ctx.store));
+        if(new Blob([backup]).size>6000000)throw Error('สำเนาทั้งห้องเกิน 6 MB ให้แยกสำรองจากเมนูข้อมูลและสำเนา');
+        if(ctx.download('MasteryOS-Classroom-'+c.role+'-'+c.id.slice(-5)+'.json',backup,'application/json'))ctx.say('ขอดาวน์โหลดสำเนาทั้งห้องแล้ว เก็บไฟล์ไว้เฉพาะผู้ใช้คนนี้');
+        break;
+      }
+      case 'cr-restore':if(el.files?.length)restorePreview(ctx,el.files[0]);break;
+      case 'cr-restore-yes':{
+        const b=ctx.state.classImport;
+        if(!b||!canChange(ctx,b.room.id))break;
+        const room=ctx.rooms.restore(b.doc);
+        enter(ctx,room.id,room.gate?'enter':'class');ctx.say('เปิดสำเนาในห้องของคุณแล้ว');break;
+      }
+    }
+  }catch(error){ctx.say(error.message||'ทำรายการไม่สำเร็จ ตรวจข้อมูลห้องอีกครั้ง')}
+  return true;
+}
+
+
+return { leaveClassPage, classroomAction };
+})();
+// access-view.js
+const part20 = (()=>{
+const { esc, href, icon } = part6;
+const { showCode, seatLimit } = part11;
+const { courseTemplates } = part12;
+const { seatTitle } = part16;
+
+
+
+
+// Setup fields are shared by a new room and by a V5 room that has no codes yet.
+function codeFields(teacherCode,picked=[]){
+  return `<section class="stack ac-setup"><h2>รหัสเข้าใช้งาน</h2><p class="muted">หลังเข้าห้องเรียน อาจารย์และนักศึกษาจะกรอกรหัสคนละแบบ และเห็นข้อมูลคนละส่วน</p>
+    <div class="cr-fieldset"><label>รหัสอาจารย์<input name="teacherCode" id="ac-new-code" required minlength="6" maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(showCode(teacherCode))}" aria-describedby="ac-new-code-note"><span class="small muted" id="ac-new-code-note">ใช้ A–Z และ 0–9 อย่างน้อย 6 ตัว จดไว้ก่อน เพราะระบบกู้รหัสให้ไม่ได้</span></label>
+    <label>จำนวนนักศึกษา<input name="seats" type="number" inputmode="numeric" min="1" max="${seatLimit}" required value="30"><span class="small muted">ระบบออกรหัสให้คนละ 1 รหัส เพิ่มทีหลังได้</span></label></div>
+    <fieldset class="ac-cases"><legend>หยิบแบบรายวิชามาตั้งต้น (ไม่บังคับ)</legend><div class="ac-checks">${courseTemplates.map(t=>`<label class="ac-check"><input type="checkbox" name="plan" value="${t.id}"${picked.includes(t.id)?' checked':''}><span>${esc(t.title)}<small>${t.objectives.length} วัตถุประสงค์ · ${t.caseIds.length} เคส</small></span></label>`).join('')}</div><p class="small muted">แก้วัตถุประสงค์ ระดับ และสิทธิ์รายคนได้หลังสร้างห้อง</p></fieldset></section>`;
+}
+function enterPage(ctx){
+  const room=ctx.classroom,record=ctx.rooms.record(room.id),host=record.role==='teacher';
+  if(ctx.parts[1]==='recover')return recoverPage(room);
+  const role=ctx.parts[1]==='teacher'||!ctx.parts[1]&&host?'teacher':'student';
+  const teacher=role==='teacher';
+  const now=room.role==='teacher'?'ตอนนี้ใช้งานเป็นอาจารย์':room.role==='learner'?'ตอนนี้ใช้งานเป็นนักศึกษาเลขที่ '+room.seat?.no:'';
+  const tab=(key,label,text,glyph)=>`<a href="#enter/${key}" class="ac-role"${role===key?' aria-current="page"':''}>${icon(glyph,26)}<span><b>${label}</b><small>${text}</small></span></a>`;
+  return `<div class="wrap page ac-gate"><div class="ac-gate-main"><a class="cr-back" href="#classes">${icon('grid',18)} ห้องเรียนของฉัน</a>
+    <p class="eyeline">${icon('checkcircle',19)} เข้าห้องเรียนแล้ว · เหลืออีกขั้นเดียว</p><h1>${esc(room.name)}</h1><p>${esc(room.teacher)}</p>
+    ${now?`<p class="notice">${esc(now)} กรอกรหัสอื่นเพื่อเปลี่ยน หรือ <a href="#class">กลับไปที่ห้อง</a></p>`:''}
+    <nav class="ac-roles" aria-label="เลือกบทบาท">${tab('student','นักศึกษา','เรียนและดูความสำเร็จ','book')}${tab('teacher','อาจารย์','กำหนดรายวิชาและดูระดับ','team')}</nav>
+    ${teacher&&!host?`<div class="notice warn stack"><p><b>ข้อมูลฝั่งอาจารย์ไม่ได้อยู่ในเครื่องนี้</b><br>เพื่อไม่ให้ผลของนักศึกษาหลุดไปกับลิงก์ อาจารย์เข้าได้จากเบราว์เซอร์ที่สร้างห้อง หรือย้ายมาด้วยไฟล์สำรองทั้งห้อง</p><p><a href="#enter/recover">ใช้ไฟล์สำรองของอาจารย์</a></p></div>`:`<form class="ac-code-form" data-submit="ac-enter" data-role="${role}">
+      <label for="ac-code">${teacher?'รหัสอาจารย์':'รหัสนักศึกษา'}</label><div class="ac-code-row"><input id="ac-code" name="code" required maxlength="30" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="${teacher?'เช่น T7QK-2M9X':'เช่น K4M-P9R'}" aria-describedby="ac-code-help ac-code-error"><button class="btn" id="ac-enter">เข้าใช้งาน ${icon('arrow',18)}</button></div>
+      <p class="ac-error" id="ac-code-error" role="alert"></p><p class="small muted" id="ac-code-help">${teacher?'รหัสที่ตั้งไว้ตอนสร้างห้อง ลืมรหัสให้ <a href="#enter/recover">ใช้ไฟล์สำรองของอาจารย์</a>':'ขอรหัสส่วนตัวจากอาจารย์ผู้สอน ใช้รหัสเดิมทุกครั้งเพื่อให้ผลฝึกต่อเนื่อง'}</p></form>`}
+    <p class="small muted">รหัสช่วยแยกบทบาทและพื้นที่เก็บผลในเบราว์เซอร์นี้ ยังไม่ใช่บัญชีผู้ใช้ของมหาวิทยาลัย อย่าใส่ข้อมูลส่วนบุคคลจริง</p></div>
+    <img class="ac-gate-art" src="./mentor.webp" alt=""></div>`;
+}
+function recoverPage(room){
+  return `<div class="wrap page stack cr-work"><a class="cr-back" href="#enter/teacher">${icon('back',18)} กลับไปกรอกรหัส</a><h1>เข้าด้วยไฟล์สำรองของอาจารย์</h1><h2>${esc(room.name)}</h2>
+    <p>เลือกไฟล์สำรองทั้งห้องที่ดาวน์โหลดไว้ตอนเป็นอาจารย์ของห้องนี้ ถ้าเครื่องนี้มีข้อมูลอาจารย์อยู่แล้ว ระบบจะใช้ไฟล์ยืนยันสิทธิ์และให้ตั้งรหัสใหม่ โดยไม่แทนที่ผลที่มีอยู่</p>
+    <label>ไฟล์สำรองห้องเรียน (JSON ไม่เกิน 6 MB)<input id="ac-recover" type="file" accept=".json,application/json" data-change="ac-recover"></label>
+    <p class="ac-error" id="ac-code-error" role="alert"></p><p class="small muted">ไม่มีทั้งรหัสและไฟล์สำรอง ระบบจะเปิดส่วนของอาจารย์ให้ไม่ได้ เพราะไม่มีเซิร์ฟเวอร์กลางเก็บรหัสไว้</p></div>`;
+}
+function codesPage(ctx){
+  const room=ctx.classroom;
+  if(!room.gate)return setupPage(ctx);
+  const open=room.roster.filter(s=>!s.off),closed=room.roster.filter(s=>s.off),sent=new Set(ctx.faculty.learners.map(p=>p.id)),fresh=ctx.state.freshCode;
+  return `<div class="wrap page stack lv-page ac-codes"><a class="cr-back" href="#class">${icon('back',18)} กลับห้องเรียน</a>
+    <header class="lv-head"><div><p class="eyeline">${icon('lock',19)} สำหรับอาจารย์ · ${esc(room.name)}</p><h1>รหัสเข้าห้องและสิทธิ์รายวิชา</h1><p>แจกรหัสคนละ 1 รหัส แล้วติ๊กรายวิชาที่แต่ละคนเรียนได้</p></div>
+    <div class="actions"><a class="btn" href="#classes/invite">${icon('team',18)} ลิงก์เข้าห้อง</a><button class="btn alt" data-act="ac-codes-csv">${icon('download',18)} รายการรหัส</button><button class="btn alt" data-act="ac-print">${icon('print',18)} พิมพ์</button></div></header>
+    ${fresh?`<section class="notice ac-fresh stack" id="ac-fresh" tabindex="-1"><h2>${icon('lock',22)} รหัสอาจารย์ของห้องนี้</h2><p class="ac-big">${esc(String(fresh).trim().toUpperCase())}</p><p>จดหรือถ่ายรูปไว้ตอนนี้ หน้านี้จะไม่แสดงรหัสอาจารย์อีกหลังปิดแท็บ และควร <a href="#classes/backup">เก็บสำเนาห้อง</a> ไว้กันลืมรหัส</p><div><button class="btn small" data-act="ac-fresh-ok">จดไว้แล้ว</button></div></section>`:''}
+    ${room.courses.length?'':`<div class="notice warn actions"><p><b>ห้องนี้ยังไม่มีรายวิชา</b> ตอนนี้นักศึกษาฝึกได้ทุกเคส แต่ยังไม่มีเป้าหมายและระดับให้ติดตาม</p><a class="btn small" href="#courses">เพิ่มรายวิชา</a></div>`}
+    <section class="lv-block"><div class="lv-head"><h2>รหัสนักศึกษา <span>${open.length}</span></h2><p class="small muted">ส่งผลแล้ว ${open.filter(s=>sent.has(s.id)).length} คน</p></div>
+      ${open.length?`<ul class="ac-seats">${open.map(s=>`<li class="ac-seat"><div class="ac-seat-code"><span class="ac-slip">${esc(room.name)}</span><span class="small muted">เลขที่ ${s.no}</span><b>${showCode(s.code)}</b>${sent.has(s.id)?`<span class="small ac-sent">${icon('check',15)} มีผลแล้ว</span>`:''}</div>
+        <label class="ac-label">ชื่อเล่นหรือเลขอ้างอิง<input id="ac-label-${s.no}" maxlength="30" value="${esc(s.label)}" placeholder="เห็นเฉพาะอาจารย์" data-change="ac-label" data-no="${s.no}"></label>
+        <fieldset class="ac-rights"><legend>เรียนได้</legend>${room.courses.map(c=>`<label><input type="checkbox" id="ac-right-${s.no}-${c.id}" data-change="ac-right" data-no="${s.no}" value="${c.id}"${s.courses.includes(c.id)?' checked':''}> ${esc(c.code||c.title)}</label>`).join('')||'<span class="small">ยังไม่มีรายวิชา</span>'}</fieldset>
+        <div class="actions ac-seat-tools"><button class="btn small soft" data-act="ac-copy-seat" data-no="${s.no}" aria-label="คัดลอกข้อความให้เลขที่ ${s.no}">${icon('clipboard',16)} คัดลอกข้อความ</button><button class="plain-link small" data-act="ac-seat-off" data-no="${s.no}" aria-label="ปิดรหัสเลขที่ ${s.no}">ปิดรหัส</button></div></li>`).join('')}</ul>`:'<p>ยังไม่มีรหัสนักศึกษา เพิ่มด้านล่างได้เลย</p>'}
+      ${room.courses.some(c=>c.code)?`<p class="small muted">${room.courses.filter(c=>c.code).map(c=>esc(c.code+' = '+c.title)).join(' · ')}</p>`:''}</section>
+    <div class="ac-two"><form class="lv-block stack" data-submit="ac-seats-add"><h2>เพิ่มรหัสนักศึกษา</h2><label>จำนวนที่เพิ่ม<input name="count" type="number" inputmode="numeric" min="1" max="${Math.max(1,seatLimit-room.roster.length)}" value="5" required></label>
+      <fieldset class="ac-rights"><legend>ให้เรียน</legend>${room.courses.map(c=>`<label><input type="checkbox" name="course" value="${c.id}" checked> ${esc(c.title)}</label>`).join('')||'<span class="small">ยังไม่มีรายวิชา</span>'}</fieldset><div><button class="btn">${icon('plus',18)} ออกรหัสเพิ่ม</button></div></form>
+    <form class="lv-block stack" data-submit="ac-teacher-code"><h2>เปลี่ยนรหัสอาจารย์</h2><label>รหัสใหม่<input name="code" id="ac-teacher-new" required minlength="6" maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="A–Z และ 0–9 อย่างน้อย 6 ตัว"></label><p class="small muted">รหัสเดิมจะใช้ไม่ได้ทันทีในเครื่องนี้ สำเนาห้องที่เคยเก็บไว้ยังใช้รหัสเดิม</p><div><button class="btn">บันทึกรหัสใหม่</button></div></form></div>
+    ${closed.length?`<details id="ac-closed"><summary>รหัสที่ปิดแล้ว · ${closed.length}</summary><ul class="ac-closed">${closed.map(s=>`<li><span>${esc(seatTitle(s))} · ${showCode(s.code)}</span> <button class="plain-link" data-act="ac-seat-on" data-no="${s.no}" aria-label="เปิดรหัสเลขที่ ${s.no}">เปิดใช้อีกครั้ง</button></li>`).join('')}</ul></details>`:''}
+    <p class="small muted">สิทธิ์และรหัสใหม่มีผลกับนักศึกษาเมื่อเปิดลิงก์ฉบับล่าสุดหรือเชื่อมสด การปิดรหัสกันการส่งผลเข้าห้องสดได้ทันที แต่ลิงก์เก่าที่เปิดไว้ในเครื่องอื่นยังฝึกต่อในเครื่องนั้นได้</p></div>`;
+}
+function setupPage(ctx){
+  const old=ctx.faculty.learners.length;
+  return `<div class="wrap page stack cr-work"><a class="cr-back" href="#class">${icon('back',18)} กลับห้องเรียน</a><header><p class="eyeline">${icon('lock',19)} สำหรับอาจารย์</p><h1>เริ่มใช้รหัสในห้องนี้</h1>
+    <p>ห้องนี้สร้างไว้ก่อนมีระบบรหัส ตั้งครั้งเดียวแล้วส่งลิงก์ใหม่พร้อมรหัสให้นักศึกษา</p></header>
+    ${old?`<p class="notice">ผลเดิม ${old} คนยังอยู่ในภาพรวมอาจารย์ นักศึกษาที่ใช้เครื่องเดิมเลือกย้ายผลมาไว้กับรหัสใหม่ได้</p>`:''}
+    <form class="stack" data-submit="ac-setup">${codeFields(ctx.state.setupCode)}<p class="ac-error" id="ac-code-error" role="alert"></p><div class="actions"><button class="btn">เปิดใช้รหัส ${icon('arrow',18)}</button><a class="btn alt" href="#class">ยังไม่ใช้ตอนนี้</a></div></form></div>`;
+}
+function teacherTiles(ctx){
+  const room=ctx.classroom;
+  if(!room.gate)return `<div class="notice actions"><p><b>ใหม่</b> แยกทางเข้าอาจารย์กับนักศึกษาด้วยรหัส กำหนดรายวิชา วัตถุประสงค์ และดูระดับรายคนได้</p><a class="btn small" href="#codes">เริ่มใช้รหัส</a></div>`;
+  const tile=(route,glyph,title,text)=>`<a class="ac-tile" href="${href(route)}">${icon(glyph,28)}<span><b>${title}</b><small>${text}</small></span></a>`;
+  const open=room.roster.filter(s=>!s.off),sent=new Set(ctx.faculty.learners.map(p=>p.id));
+  return `<nav class="ac-tiles" aria-label="งานของอาจารย์">${tile('levels','chart','ระดับรายบุคคล',open.filter(s=>sent.has(s.id)).length+' จาก '+open.length+' คนส่งผลแล้ว')}${tile('courses','target','รายวิชาและเกณฑ์',room.courses.length+' รายวิชา · '+room.courses.reduce((n,c)=>n+c.objectives.length,0)+' วัตถุประสงค์')}${tile('codes','lock','รหัสและสิทธิ์',open.length+' รหัสนักศึกษา')}</nav>`;
+}
+
+return { codeFields, enterPage, codesPage, teacherTiles };
+})();
+// qr-library.js
+const part21 = (()=>{
 
 /*
 qrcode-generator 2.0.4, https://github.com/kazuhikoarase/qrcode-generator
@@ -8874,19 +9811,28 @@ const stringToBytes = qrcode.stringToBytes;
 return { qrcode, stringToBytes };
 })();
 // classroom-view.js
-const part13 = (()=>{
+const part19 = (()=>{
 const { icon, esc, portrait, modeName, when } = part6;
 const { classInvite, parseInvitation } = part8;
-const { classBoardView } = part14;
-const { qrcode } = part15;
+const { classBoardView } = part18;
+const { codeFields, teacherTiles } = part20;
+const { studentRoom } = part16;
+const { freshTeacherCode } = part15;
+const { qrcode } = part21;
+const { cases, findCase } = part1;
+
+
+
+
 
 
 
 
 const back=`<a href="#classes" class="cr-back">${icon('grid',18)} ห้องเรียนของฉัน</a>`;
-const dummy='ใช้ชื่อและข้อมูลสมมติเท่านั้น ไม่มีบัญชีมหาวิทยาลัย เก็บข้อมูลแยกตามห้องในเบราว์เซอร์นี้';
+const dummy='ข้อมูลแต่ละห้องเก็บแยกกันในเบราว์เซอร์เครื่องนี้ ไม่มีบัญชีกลาง ดาวน์โหลดสำเนาไว้เป็นระยะ';
 const codeDisplay=id=>id.match(/.{5}/g)?.join(' ')||'';
 const roleLabel=c=>c.role==='teacher'?'ผู้สอน':'นักศึกษา';
+const cardRole=c=>c.gate?'เข้าด้วยรหัส':roleLabel(c);
 const liveInfo='หากใช้รหัสอย่างเดียว อาจารย์ต้องเปิดรับสดไว้ ระบบใช้ PeerJS Cloud และ Google STUN ช่วยเชื่อมต่อ ผู้ให้บริการและคู่เชื่อมต่ออาจเห็นข้อมูลเครือข่าย การค้นหาห้องยังไม่ส่งรหัสผู้เรียนหรือผลฝึก';
 const dateThai=due=>new Date(due+'T12:00:00+07:00').toLocaleDateString('th-TH',{year:'numeric',month:'short',day:'numeric',timeZone:'Asia/Bangkok'});
 const roomFoot=c=>`<p class="muted small">${esc(c.teacher)} · ${c.tasks.length} งาน · รหัสลงท้าย ${c.id.slice(-5)}</p>`;
@@ -8910,12 +9856,12 @@ function courseCard(ctx,c){
   const chosen=ctx.classroom?.id===c.id;
   const teach=c.role==='teacher';
   const live=chosen&&['open','joined'].includes(ctx.live.state.status);
-  const first=ctx.byId(c.tasks[0]?.caseId);
+  const first=findCase(c.tasks[0]?.caseId);
   return `<li class="cr-card ${teach?'cr-teach':''}">
-    <div class="cr-stripe"><span>${icon(teach?'team':'book',18)} ${roleLabel(c)}</span><small>${chosen?(live?'กำลังเชื่อมสด':'ห้องที่เลือกอยู่'):'รหัสท้าย '+c.id.slice(-5)}</small></div>
+    <div class="cr-stripe"><span>${icon(c.gate?'lock':teach?'team':'book',18)} ${cardRole(c)}</span><small>${chosen?(live?'กำลังเชื่อมสด':'ห้องที่เลือกอยู่'):'รหัสท้าย '+c.id.slice(-5)}</small></div>
     <div class="cr-card-main"><div><h3>${esc(c.name)}</h3><p>${esc(c.teacher)}</p></div>
     <span class="cr-picture" aria-hidden="true">${first?portrait(first,62):icon('notebook',38)}</span></div>
-    <p class="cr-task-line">${first?esc(first.title)+(c.tasks.length>1?' และอีก '+(c.tasks.length-1)+' งาน':''):'ยังไม่ได้กำหนดงาน'}</p>
+    <p class="cr-task-line">${c.gate&&c.courses.length?c.courses.length+' รายวิชา · '+c.tasks.length+' งาน':first?esc(first.title)+(c.tasks.length>1?' และอีก '+(c.tasks.length-1)+' งาน':''):'ยังไม่ได้กำหนดงาน'}</p>
     <div class="cr-bottom"><button class="btn small ${teach?'blue':''}" data-act="cr-open" data-id="${c.id}" aria-label="เปิดห้อง ${esc(c.name)} รหัสท้าย ${c.id.slice(-5)}">เปิดห้อง ${icon('arrow',16)}</button>
     ${chosen?'<a href="#classes/backup">เก็บสำเนา</a>':`<button class="plain-link" data-act="cr-archive" data-id="${c.id}" aria-label="เก็บเข้าคลัง ${esc(c.name)}">เก็บเข้าคลัง</button>`}</div></li>`;
 }
@@ -8923,7 +9869,7 @@ function joinForm(ctx){
   const st=ctx.state.classEntry||{};
   return `<form class="cr-join" data-submit="cr-find">
     <label for="cr-code">มีคำเชิญจากอาจารย์แล้วใช่ไหม</label>
-    <div class="cr-find"><input type="text" autocomplete="off" required id="cr-code" name="code" maxlength="4400" value="${esc(st.code||'')}" placeholder="วางลิงก์หรือกรอกรหัสห้อง" aria-describedby="cr-search-note">
+    <div class="cr-find"><input type="text" autocomplete="off" required id="cr-code" name="code" maxlength="9400" value="${esc(st.code||'')}" placeholder="วางลิงก์หรือกรอกรหัสห้อง" aria-describedby="cr-search-note">
     <button class="btn" id="cr-find" ${st.lookup?'disabled':''}>${st.lookup?'กำลังค้นหา…':'เข้าห้องเรียน'} ${icon('arrow',18)}</button></div>
     <div class="cr-note" id="cr-search-note"><span>ลิงก์เต็มเปิดได้แม้ผู้สอนไม่ออนไลน์</span>
     <details><summary>ใช้รหัส 20 ตัว</summary><p>${liveInfo}</p></details></div>
@@ -8951,11 +9897,11 @@ function school(ctx){
     </section>`:''}
   <section class="cr-shortcuts">
     <div class="cr-choice"><span class="cr-mark">${icon('stethoscope',30)}</span><div><h2>ลองฝึกด้วยตัวเอง</h2>
-    <p>${ctx.cases.length} เคสสมมติ · 6 สาขา · ฝึกตามจังหวะของคุณ</p>
+    <p>${cases.length} เคสสมมติ · 6 สาขา · ฝึกตามจังหวะของคุณ</p>
     <button class="plain-link" data-act="cr-private">เข้าพื้นที่ฝึกส่วนตัว ${icon('arrow',17)}</button></div></div>
     <div class="cr-choice"><span class="cr-mark">${icon('team',30)}</span><div><h2>สำหรับอาจารย์</h2>
     <p>มอบหมายเคส ติดตามรายคน และส่งคำแนะนำ</p>
-    <div class="actions">${!rooms.length?`<a href="#classes/new">สร้างห้องเรียน ${icon('plus',17)}</a>`:''}<button class="plain-link" data-act="cr-demo">ดูตัวอย่างผลผู้เรียน ${icon('arrow',17)}</button></div></div></div>
+    <div class="actions">${!rooms.length?`<a href="#classes/new">สร้างห้องเรียน ${icon('plus',17)}</a>`:''}</div></div></div>
   </section>
   <div class="cr-utils"><a href="#classes/restore">${icon('file',17)} ย้ายห้องมาจากสำเนา</a>${active?'<a href="#classes/backup">เก็บสำเนาห้องที่เลือก</a>':''}
     <a href="#live">${icon('live',18)} ${active?'ห้องสดที่เลือก':'ห้องสดแบบครั้งเดียว'}</a></div>
@@ -8972,6 +9918,7 @@ function editRoom(ctx,old){
     <label>ชื่อห้องเรียน<input id="cr-name" required maxlength="58" name="name" value="${esc(fields?.name||'')}" placeholder="เช่น ฝึกคิดทางคลินิก · กลุ่ม 1"></label>
     <label>ชื่อเรียกผู้สอน<input id="cr-teacher" required maxlength="40" name="teacher" value="${esc(fields?.teacher||'')}" placeholder="เช่น อาจารย์นาก"></label></div>
     <label>ประกาศถึงผู้เรียน (ถ้ามี)<textarea id="cr-notice" name="notice" rows="2" maxlength="220" placeholder="เช่น ทำเคสที่กำหนดก่อนเข้าชั้น แล้วเลือกหลักฐานสองข้อมาอภิปราย">${esc(fields?.notice||'')}</textarea></label>
+    ${old?'':codeFields(ctx.state.setupCode||=freshTeacherCode())}
     <div><h2>มอบหมายเคส</h2><p class="muted">เลือกได้หลายเคส หรือมอบหมายทีหลังก็ได้ วันส่งนับถึงสิ้นวันตามเวลาไทย</p></div>
     ${old?'<p class="notice">เปลี่ยนวิธีฝึกหรือมอบหมายใหม่จะเริ่มนับงานรอบใหม่ การแก้วันส่งอย่างเดียวคงผลเดิมไว้ ประวัติการฝึกยังอยู่ครบ</p>':''}
     <div class="cr-assignments">${ctx.cases.map(c=>{
@@ -8985,7 +9932,7 @@ function editRoom(ctx,old){
         </div></div>`;
     }).join('')}</div>
     <div class="cr-edit-actions"><div id="cr-task-count" role="status">เลือก ${fields?.tasks.length||0} เคส</div>
-    <div class="actions"><button class="btn" id="cr-save">${old?'บันทึกการแก้ไข':'สร้างห้องและดูคำเชิญ'} ${icon('arrow',18)}</button>
+    <div class="actions"><button class="btn" id="cr-save">${old?'บันทึกการแก้ไข':'สร้างห้องและออกรหัส'} ${icon('arrow',18)}</button>
     <a class="btn alt" href="${old?'#class':'#classes'}">ยกเลิก</a></div></div>
    </form></div>`;
 }
@@ -8997,7 +9944,8 @@ function inviteRoom(ctx,c){
      <div class="stack"><p class="eyeline">${icon('team')} เชิญนักศึกษา</p><h1>${esc(c.name)}</h1>${roomFoot(c)}
      <label>ลิงก์เข้าห้องของนักศึกษา<input id="cr-invite" readonly value="${esc(link)}"></label>
      <div class="actions"><button class="btn" data-act="cr-copy">${icon('clipboard',18)} คัดลอกลิงก์</button><button class="plain-link" data-act="cr-copy-code">คัดลอกรหัส</button></div>
-     <p>ลิงก์นี้มีชื่อห้อง ผู้สอน ประกาศ และงานที่มอบหมาย ไม่มีผลฝึกหรือรายชื่อ ส่งลิงก์ใหม่หลังแก้งาน หรือเชื่อมสดเพื่อรับฉบับล่าสุด</p>
+     <p>ลิงก์นี้มีชื่อห้อง ผู้สอน ประกาศ ${c.gate?'รายวิชา เกณฑ์ ':''}และงานที่มอบหมาย ไม่มีผลฝึก${c.gate?' ชื่อเล่น หรือรหัสเข้าห้อง':'หรือรายชื่อ'} ส่งลิงก์ใหม่หลังแก้${c.gate?'งาน รายวิชา หรือสิทธิ์':'งาน'} หรือเชื่อมสดเพื่อรับฉบับล่าสุด</p>
+     ${c.gate?`<p class="notice"><b>อย่าลืมส่งรหัสด้วย</b> ใช้ลิงก์เดียวกันทั้งห้อง แต่แจกรหัสคนละชุด <a href="#codes">ดูรหัสนักศึกษา ${c.roster.filter(s=>!s.off).length} คน</a></p>`:''}
      <div class="notice stack"><p><b>ใช้รหัสอย่างเดียว หรือจะรับผลสด</b><br>เปิดรับสดในแท็บนี้ไว้ แล้วตรวจรหัสของนักศึกษาก่อนรับเข้า</p>
      <div><a class="btn blue" href="#live/teach">${icon('live')} เปิดรับผลสด</a></div></div>
      <div class="actions"><a href="#class">ดูงานในห้อง</a><a href="#classes/edit">แก้ไขงาน</a></div>
@@ -9021,10 +9969,11 @@ function joinPreview(ctx) {
     <p class="eyeline">${icon('book')} คำเชิญเข้าเรียน · ${c.id.slice(-5)}</p>
     <h1>${esc(c.name)}</h1><p>${esc(c.teacher)} · อัปเดต ${when(c.updated,true)}</p>
     ${c.notice?`<p class="notice">${esc(c.notice)}</p>`:''}
-    ${c.tasks.length?`<h2>งานที่มอบหมาย · ${c.tasks.length} เคส</h2><ul class="cr-preview-list">${c.tasks.map(t=>`<li>${esc(ctx.byId(t.caseId).title)}<small>${esc(modeName[t.mode])} · ${t.due?'ส่งภายใน '+dateThai(t.due):'ไม่กำหนดวันส่ง'}</small></li>`).join('')}</ul>`:'<p>ยังไม่มีงานที่กำหนด เข้าฝึกเองในห้องได้เลย</p>'}
+    ${c.gate?`<p class="notice">ห้องนี้เข้าด้วยรหัส เตรียมรหัสที่อาจารย์ส่งให้ไว้ กรอกในขั้นถัดไป</p>${c.courses.length?`<h2>รายวิชาในห้อง · ${c.courses.length}</h2><ul class="cr-preview-list">${c.courses.map(x=>`<li>${esc(x.title)}<small>${esc([x.code,x.caseIds.length+' เคส',x.objectives.length+' วัตถุประสงค์'].filter(Boolean).join(' · '))}</small></li>`).join('')}</ul>`:''}`:''}
+    ${c.tasks.length?`<h2>งานที่มอบหมาย · ${c.tasks.length} เคส</h2><ul class="cr-preview-list">${c.tasks.map(t=>`<li>${esc(findCase(t.caseId).title)}<small>${esc(modeName[t.mode])} · ${t.due?'ส่งภายใน '+dateThai(t.due):'ไม่กำหนดวันส่ง'}</small></li>`).join('')}</ul>`:'<p>ยังไม่มีงานที่กำหนด เข้าฝึกเองในห้องได้เลย</p>'}
     <div class="actions"><button class="btn" id="cr-enroll" data-act="cr-enroll">${mine?'กลับห้องที่คุณสร้าง':prior?fresher?'รับงานล่าสุดและเข้าห้อง':'เปิดห้องของฉัน':'เพิ่มและเข้าห้องเรียน'} ${icon('arrow')}</button>
     <a href="#classes" class="btn alt">กลับ</a></div>
-    <p class="small muted">${mine?'เครื่องนี้เป็นผู้สร้างห้อง เปิดลิงก์ในโปรไฟล์เบราว์เซอร์อื่นเพื่อทดลองเป็นนักศึกษา':'ตรวจชื่อห้องกับอาจารย์ก่อนเข้าร่วม การเพิ่มห้องจะเก็บงานไว้ในเบราว์เซอร์ ยังไม่ส่งผลจนกว่าจะยินยอมเชื่อมสดหรือเลือกส่งไฟล์เอง'}</p>
+    <p class="small muted">${mine?c.gate?'เครื่องนี้เป็นผู้สร้างห้อง เข้าต่อด้วยรหัสอาจารย์หรือรหัสนักศึกษาก็ได้':'เครื่องนี้เป็นผู้สร้างห้อง เปิดลิงก์ในโปรไฟล์เบราว์เซอร์อื่นเพื่อทดลองเป็นนักศึกษา':'ตรวจชื่อห้องกับอาจารย์ก่อนเข้าร่วม การเพิ่มห้องจะเก็บงานไว้ในเบราว์เซอร์ ยังไม่ส่งผลจนกว่าจะยินยอมเชื่อมสดหรือเลือกส่งไฟล์เอง'}</p>
    </div><img class="cr-mascot" src="./mentor.webp" alt=""></div></div>`;
 }
 function backupView(ctx,c){
@@ -9042,10 +9991,10 @@ function backupView(ctx,c){
 }
 function classroomView(ctx){
   const [path,key]=ctx.parts,c=ctx.classroom;
-  if(path==='class'&&c)return classBoardView(ctx);
+  if(path==='class'&&c)return c.seat?studentRoom(ctx):classBoardView(ctx,c.role==='teacher'?{slot:teacherTiles(ctx)}:{});
   if(path==='join')return joinPreview(ctx);
   if(key==='restore')return backupView(ctx,null);
-  if(key==='backup'&&c)return backupView(ctx,c);
+  if(key==='backup'&&c&&c.role!=='locked')return backupView(ctx,c);
   if(key==='new')return editRoom(ctx,null);
   if(c?.role==='teacher'){
     if(key==='edit')return editRoom(ctx,c);
@@ -9058,7 +10007,7 @@ function classroomView(ctx){
 return { classroomQr, classroomView };
 })();
 // student-state.js
-const part18 = (()=>{
+const part24 = (()=>{
 const { learningReviewDate, report } = part2;
 const { analyzeReason } = part3;
 const { sanitizeSimDraft } = part10;
@@ -9159,10 +10108,10 @@ function stValidRoute(parts) {
 return { stGoalLimit, stGoalMaxDate, stTabs, stState, stNow, stLearner, stReport, stCaseRoute, stReviewRoute, stStarterCase, stHomeNext, stPlanEntries, stGoalDate, stGoalSuggestion, stDelta, stValidRoute };
 })();
 // student-progress.js
-const part17 = (()=>{
+const part23 = (()=>{
 const { learningReviewDate, minimumEvidence, skills } = part2;
 const { esc, href, icon, lineBar, modeName, pct, skillName, when } = part6;
-const { stCaseRoute, stDelta, stGoalDate, stGoalLimit, stGoalMaxDate, stGoalSuggestion, stLearner, stNow, stPlanEntries, stReport, stReviewRoute, stState, stTabs } = part18;
+const { stCaseRoute, stDelta, stGoalDate, stGoalLimit, stGoalMaxDate, stGoalSuggestion, stLearner, stNow, stPlanEntries, stReport, stReviewRoute, stState, stTabs } = part24;
 
 
 
@@ -9339,9 +10288,8 @@ function stProgressView(ctx,progress) {
     <header class="st-page-head st-split"><div><p class="eyeline">สมุดการฝึก</p><h1>พัฒนาการของฉัน</h1>
       <p>${stLearningNotice}</p></div><a class="btn alt" href="${href('progress/portfolio')}">${icon('notebook',18)} เปิดพอร์ต</a></header>
     ${!progress.coverage.assessed ? `<div class="st-empty"><h2>เริ่มสะสมประสบการณ์จากเคสเดี่ยว</h2>
-      <p>เห็นที่มาของคะแนนและแนวฝึกต่อได้หลังส่งโหมดผู้ป่วยเสมือนหรือผู้ป่วยเงียบ หรือเปิดรายงานอาจารย์เพื่อดูตัวอย่าง D01–D06</p>
-      <div class="actions"><a class="btn" href="${href('sim')}">เลือกเคสฝึก</a>
-        <a class="btn alt" href="${href('professor')}">ดูข้อมูลตัวอย่าง</a></div></div>` : ''}
+      <p>เห็นที่มาของคะแนนและแนวฝึกต่อได้หลังส่งโหมดผู้ป่วยเสมือนหรือผู้ป่วยเงียบ</p>
+      <div class="actions"><a class="btn" href="${href('sim')}">เลือกเคสฝึก</a></div></div>` : ''}
     <div class="st-page-switch" role="group" aria-label="เลือกส่วนของพัฒนาการ">${Object.entries(stTabs).map(([id,label]) =>
       `<button type="button" id="st-progress-${id}" data-act="st-progress-tab" data-tab="${id}" aria-pressed="${active === id}"
         aria-controls="st-progress-panel">${label}</button>`).join('')}</div>
@@ -9454,10 +10402,10 @@ function stProgressAction(ctx,act,el) {
 return { stPlanList, stFacultyNotes, stProgressView, stPortfolioView, stProgressAction };
 })();
 // student-review.js
-const part19 = (()=>{
+const part25 = (()=>{
 const { learningReviewSession } = part2;
 const { esc, href, icon, portrait, sourceLink, when } = part6;
-const { stCaseRoute, stDelta, stLearner, stNow, stReviewRoute, stState } = part18;
+const { stCaseRoute, stDelta, stLearner, stNow, stReviewRoute, stState } = part24;
 
 
 
@@ -9632,11 +10580,11 @@ function stReviewAction(ctx,act,el) {
 return { stReviewIndex, stReviewCaseView, stReviewAction };
 })();
 // student.js
-const part16 = (()=>{
+const part22 = (()=>{
 const { esc, href, icon, lineBar, modeName, pct, skillName } = part6;
-const { stFacultyNotes, stPlanList, stPortfolioView, stProgressAction, stProgressView } = part17;
-const { stReviewAction, stReviewCaseView, stReviewIndex } = part19;
-const { stCaseRoute, stHomeNext, stLearner, stPlanEntries, stReport, stStarterCase, stState, stValidRoute } = part18;
+const { stFacultyNotes, stPlanList, stPortfolioView, stProgressAction, stProgressView } = part23;
+const { stReviewAction, stReviewCaseView, stReviewIndex } = part25;
+const { stCaseRoute, stHomeNext, stLearner, stPlanEntries, stReport, stStarterCase, stState, stValidRoute } = part24;
 
 
 
@@ -9723,8 +10671,6 @@ function stHomeView(ctx,progress) {
           ${profile.notes.length > 1 ? '<button type="button" class="st-text-link" data-act="st-open-plan">ดูคำแนะนำทั้งหมด</button>' : ''}
         </section>
       </div>
-      ${!progress.coverage.assessed ? `<aside class="st-sample"><p>อยากเห็นตัวอย่างรายงาน ลองเปิดผลสมมติ D01–D06 ได้</p>
-        <a class="st-text-link" href="${href('professor')}">ดูข้อมูลตัวอย่าง ${icon('arrow',17)}</a></aside>` : ''}
     </div></div>`;
 }
 
@@ -9755,7 +10701,7 @@ function studentAction(ctx,act,el,event) {
 return { studentView, studentAction };
 })();
 // sim-action.js
-const part21 = (()=>{
+const part27 = (()=>{
 const { advanceSim, askInSim, editSim, makeSimDraft, revealInSim, revisitSimBranch, sanitizeSimDraft, simAttempt, simModes, simStage, simTextLimit } = part10;
 
 function simUiState(ctx) {
@@ -9954,7 +10900,7 @@ function handleSimAction(ctx,act,el,event,ai) {
 return { simUiState, handleSimAction };
 })();
 // sim-result.js
-const part23 = (()=>{
+const part29 = (()=>{
 
 const simResultDecisions = ['dx','investigation','treatment'];
 const simResultSkills = ['history','exam',...simResultDecisions,'reasoning'];
@@ -10131,10 +11077,10 @@ function renderSimResult(ctx,ui,ai,pathways,finding) {
 return { renderSimResult };
 })();
 // sim-view.js
-const part22 = (()=>{
+const part28 = (()=>{
 const { sanitizeSimDraft, simModes, simSequence, simTextLimit } = part10;
-const { simUiState } = part21;
-const { renderSimResult } = part23;
+const { simUiState } = part27;
+const { renderSimResult } = part29;
 
 
 
@@ -10394,11 +11340,11 @@ function renderSimulation(ctx,ui,ai) {
 return { renderSimulation };
 })();
 // sim.js
-const part20 = (()=>{
+const part26 = (()=>{
 const { esc, icon, portrait, sourceLink, pct, skillName, modeName, href, lineBar } = part6;
 const { analyzeReason, askPatient, chooseReverse, compareDebate, sensitive } = part3;
-const { handleSimAction } = part21;
-const { renderSimulation } = part22;
+const { handleSimAction } = part27;
+const { renderSimulation } = part28;
 
 
 
@@ -10417,8 +11363,8 @@ function simAction(ctx,act,el,event) {
 return { simView, simAction };
 })();
 // room-qr.js
-const part25 = (()=>{
-const { qrcode } = part15;
+const part31 = (()=>{
+const { qrcode } = part21;
 
 function roomQrGeometry(url) {
   // Room URLs are serialized as ASCII by URL. Keep each module readable at phone sizes.
@@ -10467,7 +11413,7 @@ function roomQrDetails(url) {
 return { roomQrGeometry, roomQrDetails };
 })();
 // pair-protocol.js
-const part27 = (()=>{
+const part33 = (()=>{
 const { sensitive } = part3;
 
 const pairFields = Object.freeze(['dx','investigation','treatment']);
@@ -10528,8 +11474,8 @@ function pairAttempt(c,id,at,answer,partner) {
 return { pairFields, pairReasonLimit, pairVersion, pairHex, pairRandom, pairDigest, pairCaseFingerprint, pairContainsPrivateText, pairAnswer, pairCommitment, pairAttempt };
 })();
 // pair-core.js
-const part26 = (()=>{
-const { pairAnswer, pairCaseFingerprint, pairCommitment, pairHex, pairRandom, pairVersion } = part27;
+const part32 = (()=>{
+const { pairAnswer, pairCaseFingerprint, pairCommitment, pairHex, pairRandom, pairVersion } = part33;
 
 const pairWaitMs = 25000;
 const pairApproveMs = 90000;
@@ -10860,10 +11806,10 @@ function createPairSession({c,role,invite,scope='',onChange,save,isCurrent,
 return { createPairSession };
 })();
 // pair.js
-const part24 = (()=>{
-const { roomQrGeometry } = part25;
-const { createPairSession } = part26;
-const { pairAnswer, pairAttempt, pairContainsPrivateText, pairFields, pairHex, pairReasonLimit } = part27;
+const part30 = (()=>{
+const { roomQrGeometry } = part31;
+const { createPairSession } = part32;
+const { pairAnswer, pairAttempt, pairContainsPrivateText, pairFields, pairHex, pairReasonLimit } = part33;
 const { esc, href, icon, portrait, skillName } = part6;
 
 
@@ -11209,7 +12155,7 @@ function pairAction(ctx,act,el,event) {
 return { pairView, pairLeave, pairAction };
 })();
 // mentor.js
-const part28 = (()=>{
+const part34 = (()=>{
 const { icon, esc, when, sourceLink, portrait, modeName } = part6;
 const { analyzeReason, mentorAnswer, mentorProbe, sensitive } = part3;
 
@@ -11257,7 +12203,7 @@ function probe(c,m,selected){
     ${last&&analysis?`<div id="mt-round" class="mt-answer stack" tabindex="-1">
       <div><b>${round?esc(round.q):'เหตุผลที่ให้ในรอบฝึก'}</b><p class="mt-user-answer">${esc(last.reason)}</p></div>
       <div><h2 class="mt-heading">ประเด็นที่ AI อ่านจากคำตอบ</h2><p>${esc(analysis.feedback)}</p>${cues(analysis)}</div>
-      ${example?`<details><summary>ดูตัวอย่างการเชื่อมเหตุผล</summary><p>${esc(example)}</p>${sourceLink(c)}</details>`:`<a href="#result/${esc(selected.id)}">กลับไปเทียบกับสิ่งที่เลือกในรอบนี้</a>`}
+      ${example?`<details><summary>ดูแนวการเชื่อมเหตุผล</summary><p>${esc(example)}</p>${sourceLink(c)}</details>`:`<a href="#result/${esc(selected.id)}">กลับไปเทียบกับสิ่งที่เลือกในรอบนี้</a>`}
     </div>`:''}
     <form data-submit="mt-answer" class="mt-compose stack">
        <label for="mt-reason"><span class="eyeline">${round?'คำถามต่อยอด':'อาจารย์ถามกลับ'}</span><span class="mt-heading">${esc(m.question)}</span></label>
@@ -11344,213 +12290,12 @@ function mentorAction(ctx,act,el){
 
 return { mentorView, mentorAction };
 })();
-// professor-state.js
-const part32 = (()=>{
-const { analyzeReason } = part3;
-const { group, learningReviewDate, minimumEvidence, report, skills } = part2;
-
-
-const prScopes = Object.freeze({
-  live:{label:'ห้องสดตอนนี้',subtitle:'เฉพาะรหัสที่เข้าห้องนี้ ผลฝึกใช้รายการที่เครื่องอาจารย์ได้รับสำหรับแต่ละรหัส'},
-  received:{label:'ผู้เรียนส่งผลทั้งหมด',subtitle:'ผลที่อาจารย์ได้รับจากห้องสดหรือไฟล์ผลในเครื่องนี้'},
-  device:{label:'ฝึกในเครื่อง',subtitle:'ผลของรหัสผู้ฝึกในเบราว์เซอร์นี้'},
-  examples:{label:'ตัวอย่าง D01–D06',subtitle:'ผลสมมติสำหรับทดลองมุมมองของอาจารย์'}
-});
-const prLimitNotice = 'ผลจากเคสสมมติใช้คุยเพื่อการเรียนรู้ การประเมินนี้ไม่มีผลรับรองความสามารถทางคลินิก';
-
-const prKnownLearner = id => typeof id === 'string' && /^M-[A-F0-9]{8}$/.test(id);
-const prKnownDemo = id => typeof id === 'string' && /^D0[1-6]$/.test(id);
-const prList = value => Array.isArray(value) ? value : [];
-const prActiveSteps = new Set(['history','exam','dx','investigation','treatment','reasoning','review']);
-const prModelCache = new WeakMap();
-
-function prAnalyze(c,reason) {
-  const text = String(reason ?? '').trim().slice(0,600);
-  let saved = prModelCache.get(c);
-  if (!saved) {
-    saved = new Map();
-    prModelCache.set(c,saved);
-  }
-  if (!saved.has(text)) {
-    const analysis = analyzeReason(c,text);
-    if (saved.size >= 320) saved.delete(saved.keys().next().value);
-    saved.set(text,analysis);
-  }
-  return saved.get(text);
-}
-
-function prState(ctx) {
-  return ctx.state.professor ??= {
-    scope:'',chosen:false,roomIdentity:null,roomVersion:0,roomActive:false,
-    selections:new Map(),drafts:new Map(),deliveries:new Map(),thresholdDraft:null
-  };
-}
-
-function prRoute(id = '') {
-  return id ? 'professor/' + encodeURIComponent(id) : 'professor';
-}
-
-function prValidRoute(ctx) {
-  return ctx.parts[0] === 'professor' && (ctx.parts.length === 1 || ctx.parts.length === 2);
-}
-
-function prOrderedRows(rows,accept) {
-  const people = new Map();
-  for (const row of prList(rows)) if (accept(row?.id) && !people.has(row.id)) people.set(row.id,row);
-  return [...people.values()].sort((a,b) => a.id.localeCompare(b.id,'en'));
-}
-
-function prRoom(ctx,state) {
-  const live = ctx.live?.state;
-  const active = live?.role === 'teacher' && live.status === 'open';
-  const identity = active ? (live.code || live) : null;
-  const changed = active && identity !== state.roomIdentity;
-  if (changed) state.roomVersion++;
-  state.roomIdentity = identity;
-  state.roomActive = active;
-  const members = active ? prOrderedRows(live.members,prKnownLearner) : [];
-  const receipt = active ? live.receipt : null;
-  const sent = receipt && state.deliveries.get(receipt.uid);
-  if (sent && sent.id === receipt.id && sent.room === state.roomVersion &&
-      Number.isFinite(receipt.at) && receipt.at >= sent.sentAt) sent.ack = receipt.at;
-  return {active,members,changed,version:state.roomVersion,focusCase:active ? ctx.byId(live.focusCase) : null,
-    pending:active ? prOrderedRows(live.pending,prKnownLearner).length : 0,
-    working:members.filter(row => row.online && prActiveSteps.has(row.step)).length,
-    synced:members.filter(row => Number.isFinite(row.lastSync)).length,
-    offline:members.filter(row => !row.online).length};
-}
-
-function prSnapshot(ctx) {
-  const state = prState(ctx);
-  const room = prRoom(ctx,state);
-  const archive = prOrderedRows(ctx.faculty?.learners,prKnownLearner);
-  const demos = prOrderedRows(ctx.demos,prKnownDemo);
-  const byId = new Map(archive.map(profile => [profile.id,profile]));
-  const device = prKnownLearner(ctx.profile?.id) ? [ctx.profile] : [];
-  const people = {
-    live:room.members.map(member => ({id:member.id,profile:byId.get(member.id) ?? null,member})),
-    received:archive.map(profile => ({id:profile.id,profile})),
-    device:device.map(profile => ({id:profile.id,profile})),
-    examples:demos.map(profile => ({id:profile.id,profile}))
-  };
-  if (!state.scope || (room.changed && !state.chosen)) {
-    state.scope = room.active ? 'live' : ctx.classroom || archive.length ? 'received' : demos.length ? 'examples' : 'device';
-  }
-  const id = ctx.parts[1];
-  let scope = state.scope;
-  if (prKnownDemo(id)) scope = 'examples';
-  else if (prKnownLearner(id) && (!state.chosen||ctx.classroom) && !people[scope].some(person => person.id === id)) {
-    scope = ['live','received','device'].find(key => people[key].some(person => person.id === id)) ?? scope;
-  }
-  const visible = people[scope];
-  const person = visible.find(row => row.id === id);
-  const threshold = Number.isInteger(ctx.faculty?.threshold) ? ctx.faculty.threshold : 60;
-  const now = Number.isFinite(ctx.now) ? ctx.now : Date.now();
-  const token = scope + (scope === 'live' ? ':' + room.version + ':' + Number(room.active) : '');
-  return {scope,visible,person,people,room,threshold,now,token,
-    targetVersion:person ? [token,person.id,person.profile?.created ?? 'pending'].join(':') : ''};
-}
-
-function prNotes(ctx,snapshot) {
-  const person = snapshot.person;
-  if (!person?.profile) return [];
-  const rows = snapshot.scope === 'examples' ? ctx.faculty?.examples?.[person.id] ?? person.profile.notes
-    : person.profile.notes;
-  return [...prList(rows)].sort((a,b) => b.at - a.at);
-}
-
-function prReport(ctx,snapshot,profile = snapshot.person?.profile) {
-  return profile ? report(ctx.cases,profile,prAnalyze,snapshot.now) : null;
-}
-
-function prSentAttempts(ctx,snapshot) {
-  const seen = new Set();
-  return prList(snapshot.person?.profile?.attempts).filter(attempt => {
-    if (!attempt || typeof attempt.id !== 'string' || seen.has(attempt.id) || !ctx.byId(attempt.caseId) ||
-        !Number.isFinite(attempt.at) || attempt.at < 0 || attempt.at > snapshot.now) return false;
-    seen.add(attempt.id);
-    return true;
-  }).sort((a,b) => b.at - a.at);
-}
-
-function prHasResults(person) {
-  const profile = person?.profile;
-  return Boolean(prList(profile?.attempts).length || prList(profile?.reviews).length);
-}
-
-function prGroupResult(ctx,snapshot,profiles) {
-  const state = prState(ctx);
-  const date = learningReviewDate(snapshot.now);
-  const input = profiles.map(profile => [profile.id,profile.attempts,profile.attempts?.length,profile.reviews,profile.reviews?.length]);
-  const cached = state.groupCache;
-  if (cached?.cases === ctx.cases && cached.date === date && cached.threshold === snapshot.threshold &&
-      cached.from <= snapshot.now && snapshot.now < cached.until && cached.input.length === input.length &&
-      input.every((row,i) => row.every((value,j) => cached.input[i][j] === value))) return cached.result;
-  const result = group(ctx.cases,profiles,prAnalyze,snapshot.now,snapshot.threshold);
-  let until = Infinity;
-  for (const profile of profiles) for (const rows of [prList(profile.attempts),prList(profile.reviews)]) {
-    for (const row of rows) if (row?.at > snapshot.now && row.at < until) until = row.at;
-  }
-  state.groupCache = {cases:ctx.cases,date,threshold:snapshot.threshold,input,from:snapshot.now,until,result};
-  return result;
-}
-
-function prHeatmap(ctx,snapshot) {
-  const profiles = snapshot.visible.map(person => person.profile).filter(Boolean);
-  const aggregate = prGroupResult(ctx,snapshot,profiles);
-  const cohort = snapshot.scope === 'examples' ? aggregate.cohorts.sample : aggregate.cohorts.practice;
-  const measured = new Map(cohort.rows.map(row => [row.id,row]));
-  const warnings = new Map(cohort.warnings.map(row => [row.id + ':' + row.skill,row]));
-  const waiting = new Map(cohort.waiting.map(row => [row.id,row]));
-  const descriptors = snapshot.visible.map(person => {
-    const eligible = measured.has(person.id);
-    const result = measured.get(person.id) ?? prReport(ctx,snapshot,person.profile);
-    const label = !prHasResults(person) ? 'ยังไม่มีผลที่ส่ง' : eligible ? 'มีข้อมูลตามเกณฑ์' : 'รอข้อมูลเพิ่ม';
-    return {person,result,eligible,label,n:result?.overall.n ?? waiting.get(person.id)?.n ?? 0,
-      hasWarning:skills.some(skill => warnings.has(person.id + ':' + skill))};
-  });
-  return {cohort,descriptors,warnings,minimum:aggregate.minimumCases};
-}
-
-function prSkillStatus(value,n,eligible,warning) {
-  if (!Number.isFinite(value)) return {tone:'empty',label:'ยังไม่วัด'};
-  if (!eligible || n < minimumEvidence.warning) return {tone:'partial',label:'ฐานข้อมูลยังน้อย'};
-  return warning ? {tone:'review',label:'ชวนทบทวน'} : {tone:'ready',label:'ถึงเกณฑ์'};
-}
-
-function prScopeTarget(ctx,snapshot,el) {
-  return snapshot.token === el?.dataset?.scopeToken && snapshot.targetVersion &&
-    snapshot.targetVersion === el.dataset.target && snapshot.person?.id === ctx.parts[1];
-}
-
-function prPhysicalPeer(snapshot) {
-  if (!snapshot.room.active || !['live','received'].includes(snapshot.scope) || !snapshot.person?.profile) return null;
-  return snapshot.room.members.find(row => row.id === snapshot.person.id && row.online) ?? null;
-}
-
-function prGroupCsv(snapshot,heatmap) {
-  const field = (value) => Number.isFinite(value) ? String(value) : '';
-  const header = ['scope','learner_id','assessed_cases','overall_pct','evidence_status',
-    ...skills.flatMap(skill => [skill + '_pct',skill + '_cases',skill + '_review'])];
-  const rows = heatmap.descriptors.filter(row => row.person.profile).map(row => {
-    const overall = row.result?.overall;
-    return [snapshot.scope,row.person.id,row.n,field(overall?.value),row.eligible ? 'meets_minimum' : 'awaiting_evidence',
-      ...skills.flatMap(skill => {
-        const value = row.result?.skills[skill];
-        return [field(value?.value),value?.n ?? 0,heatmap.warnings.has(row.person.id + ':' + skill) ? 'yes' : ''];
-      })];
-  });
-  return '\uFEFF' + [header,...rows].map(row => row.join(',')).join('\r\n') + '\r\n';
-}
-
-return { prScopes, prLimitNotice, prAnalyze, prState, prRoute, prValidRoute, prSnapshot, prNotes, prReport, prSentAttempts, prHasResults, prHeatmap, prSkillStatus, prScopeTarget, prPhysicalPeer, prGroupCsv };
-})();
 // professor-feedback.js
-const part31 = (()=>{
+const part37 = (()=>{
 const { cleanNote, shareNote } = part7;
 const { minimumEvidence, skills } = part2;
 const { esc, href, icon, skillName, when } = part6;
-const { prNotes, prPhysicalPeer, prScopes, prScopeTarget, prState } = part32;
+const { prNotes, prPhysicalPeer, prScopes, prScopeTarget, prState } = part17;
 
 
 
@@ -11607,7 +12352,7 @@ function prSavedNote(ctx,snapshot,note) {
     <div class="pr-note-meta"><strong>${esc(when(note.at,true))}</strong>
       ${skill ? `<span>${esc(skill)}</span>` : ''}${c ? `<span>${esc(c.title)}</span>` : ''}</div>
     <p class="pr-note-text">${esc(note.text)}</p>
-    ${scope === 'examples' ? '<p class="small muted">คำแนะนำตัวอย่าง</p>' : `<p id="pr-delivery-${esc(note.id)}" class="pr-kicker" role="status" tabindex="-1">
+    <p id="pr-delivery-${esc(note.id)}" class="pr-kicker" role="status" tabindex="-1">
       ${isTeacherCopy ? esc(status) : 'อยู่ในหน้าแรกของรหัสฝึกในเครื่องนี้'}</p>
       <div class="actions">
         ${canSend ? `<button type="button" class="btn" data-act="pr-note-send" data-room-version="${room.version}" ${identifier}>
@@ -11618,7 +12363,7 @@ function prSavedNote(ctx,snapshot,note) {
           <textarea id="pr-copy-${esc(note.id)}" rows="3" readonly data-pr-copy-text>${esc(note.text)}</textarea>
           <button type="button" class="btn alt" data-act="pr-note-copy" ${identifier}>${icon('clipboard',18)} คัดลอกหรือเลือกข้อความ</button>
         </details>
-      </div>`}</li>`;
+      </div></li>`;
 }
 
 function prFeedbackView(ctx,snapshot,progress) {
@@ -11633,8 +12378,8 @@ function prFeedbackView(ctx,snapshot,progress) {
   const kind = snapshot.scope;
   return `<section class="pr-section pr-feedback pr-screen-only" aria-labelledby="pr-feedback-title">
     <h2 id="pr-feedback-title">คำแนะนำเฉพาะคน</h2>
-    <p>ผู้รับ <strong class="pr-id">${esc(snapshot.person.id)}</strong> · ${prScopes[kind].label}</p>
-    <p class="muted">${kind === 'examples' ? 'ลองเขียนกับข้อมูลตัวอย่างในเครื่อง' : kind === 'device' ?
+    <p>ผู้รับ <strong class="pr-id">${esc(ctx.nameOf?.(snapshot.person.id)||snapshot.person.id)}</strong> · ${prScopes[kind].label}</p>
+    <p class="muted">${kind === 'device' ?
       'เมื่อบันทึกแล้ว คำแนะนำจะแสดงที่หน้าแรกของรหัสในเครื่องนี้' :
       'บันทึกคำแนะนำก่อน แล้วเลือกส่งสดหรือดาวน์โหลดไฟล์ให้ผู้เรียนด้วยตนเอง'}</p>
     <form id="pr-note-form" data-submit="pr-note-save" ${target}>
@@ -11684,12 +12429,6 @@ function prPersistFeedback(ctx,snapshot,note) {
     if (next.id === profile.id && next.created === profile.created) append(next.notes);
   }) && written;
   return ctx.saveFaculty(next => {
-    if (snapshot.scope === 'examples') {
-      next.examples ??= {};
-      next.examples[profile.id] ??= [];
-      append(next.examples[profile.id]);
-      return;
-    }
     const owner = next.learners.find(learner => learner.id === profile.id && learner.created === profile.created);
     if (owner) append(owner.notes ??= []);
   }) && written;
@@ -11722,8 +12461,7 @@ function prSaveFeedback(ctx,snapshot,el,draft) {
     return;
   }
   const state = prState(ctx);
-  state.feedbackStatus = {key:snapshot.targetVersion,label:snapshot.scope === 'examples'
-    ? 'บันทึกกับรหัสตัวอย่างแล้ว' : 'บันทึกคำแนะนำในเครื่องนี้แล้ว'};
+  state.feedbackStatus = {key:snapshot.targetVersion,label:'บันทึกคำแนะนำในเครื่องนี้แล้ว'};
   state.drafts.delete(snapshot.targetVersion);
   ctx.render({focus:'pr-note-status'});
 }
@@ -11801,7 +12539,6 @@ function prFeedbackAction(ctx,snapshot,act,el) {
     ctx.render({focus:'pr-note-list'});
     return true;
   }
-  if (snapshot.scope === 'examples') return true;
   const note = prNotes(ctx,snapshot).find(item => item.id === el.dataset.note);
   if (!note) return true;
   if (act === 'pr-note-send') prSendFeedback(ctx,snapshot,el,note);
@@ -11820,11 +12557,11 @@ function prFeedbackAction(ctx,snapshot,act,el) {
 return { prFeedbackView, prFeedbackAction };
 })();
 // professor-detail.js
-const part30 = (()=>{
+const part36 = (()=>{
 const { evaluate, minimumEvidence, skills } = part2;
 const { esc, href, icon, lineBar, modeName, pct, skillName, sourceLink, when } = part6;
-const { prFeedbackView } = part31;
-const { prAnalyze, prLimitNotice, prRoute, prScopes, prSentAttempts, prSkillStatus, prState } = part32;
+const { prFeedbackView } = part37;
+const { prAnalyze, prLimitNotice, prRoute, prScopes, prSentAttempts, prSkillStatus, prState } = part17;
 
 
 
@@ -12004,7 +12741,7 @@ function prDetailView(ctx,snapshot,progress) {
     <button type="button" data-act="pr-return" data-scope="${esc(scope)}" class="pr-text-link pr-screen-only">${icon('back',18)}
       กลับไปยัง${prScopes[scope].label}</button>
     <header class="pr-person-head"><p class="eyeline">ศูนย์อาจารย์ · ${prScopes[scope].label}</p>
-      <h1>ผลการฝึกของ <span class="pr-id">${esc(person.id)}</span></h1>
+      <h1>ผลการฝึกของ <span class="pr-id">${esc(ctx.nameOf?.(person.id)||person.id)}</span></h1>
       <p>${prScopes[scope].subtitle}</p>
       <p class="small muted">ข้อมูล ณ ${esc(when(snapshot.now,true))} ตามเวลาไทย · ${prLimitNotice}</p>
       ${person.member ? `<p class="small pr-screen-only">ห้องสด · ${person.member.online ? 'ออนไลน์' : 'หลุดการเชื่อมต่อ'}
@@ -12018,11 +12755,11 @@ function prDetailView(ctx,snapshot,progress) {
 return { prDetailView };
 })();
 // professor-group.js
-const part33 = (()=>{
+const part38 = (()=>{
 const { skills } = part2;
 const { steps } = part7;
 const { esc, href, icon, modeName, pct, skillName, when } = part6;
-const { prHasResults, prLimitNotice, prRoute, prScopes, prSkillStatus, prState } = part32;
+const { prHasResults, prLimitNotice, prRoute, prScopes, prSkillStatus, prState } = part17;
 
 
 
@@ -12045,7 +12782,7 @@ function prRosterRow(ctx,person) {
   const c = ctx.byId(member.caseId);
   const step = Object.hasOwn(steps,member.step) ? steps[member.step] : 'รออัปเดตขั้นการฝึก';
   return `<li class="pr-roster-row">
-    <div><a class="pr-text-link pr-id" href="${href(prRoute(person.id))}">${esc(person.id)}</a>
+    <div><a class="pr-text-link pr-id" href="${href(prRoute(person.id))}">${esc(ctx.nameOf?.(person.id)||person.id)}</a>
       <p class="pr-roster-status" data-online="${member.online === true}">${esc(prLiveStatus(member))}</p></div>
     <div><strong>${esc(step)}</strong>${c ? `<p>${esc(c.title)}${modeName[member.mode] ? ' · ' + esc(modeName[member.mode]) : ''}</p>` : ''}</div>
     <div class="small muted"><p>สัญญาณล่าสุด ${esc(when(member.at,true))}</p>
@@ -12083,7 +12820,7 @@ function prMapGrid(snapshot,heatmap) {
   if (!heatmap.descriptors.length) {
     const label = snapshot.scope === 'live' ? 'รอสมาชิกเข้าห้องก่อน'
       : snapshot.scope === 'received' ? 'ยังไม่มีไฟล์ผลหรือผลที่รับจากห้องสด'
-        : snapshot.scope === 'examples' ? 'กำลังรอโหลดข้อมูลตัวอย่าง' : 'ยังไม่มีรหัสผู้ฝึกในเครื่อง';
+        : 'ยังไม่มีรหัสผู้ฝึกในเครื่อง';
     return `<p class="pr-empty">${label}</p>`;
   }
   const head = `<div class="pr-heat-head" role="row"><div role="columnheader">รหัสผู้ฝึก</div>
@@ -12131,7 +12868,7 @@ function prWarningPanel(ctx,snapshot,heatmap) {
         <button type="submit" class="btn alt">บันทึกเกณฑ์</button></div></form></header>
     <p class="pr-kicker">${grouped.length} รหัสที่ชวนทบทวน · ${warnings.length} รายการทักษะ · พิจารณาแล้ว ${considered} รหัส</p>
     ${grouped.length ? `<details class="pr-details" id="pr-warning-details"><summary>ดูทักษะและหลักฐานรายรหัส</summary><ul class="pr-list pr-warning-list">
-      ${grouped.map(row => `<li><a class="pr-text-link pr-id" href="${href(prRoute(row.person.id))}">${esc(row.person.id)}</a>
+      ${grouped.map(row => `<li><a class="pr-text-link pr-id" href="${href(prRoute(row.person.id))}">${esc(ctx.nameOf?.(row.person.id)||row.person.id)}</a>
         <ul class="pr-list">${skills.flatMap(skill => {
           const warning = heatmap.warnings.get(row.person.id + ':' + skill);
           return warning ? [`<li>${esc(skillName[skill])} · ${esc(pct(warning.value))} จาก ${warning.n} เคส</li>`] : [];
@@ -12142,7 +12879,7 @@ function prWarningPanel(ctx,snapshot,heatmap) {
 
 function prGroupView(ctx,snapshot,heatmap) {
   const {scope,room} = snapshot;
-  const canExport = scope !== 'examples' && snapshot.visible.some(person => person.profile && prHasResults(person));
+  const canExport = snapshot.visible.some(person => person.profile && prHasResults(person));
   return `<section class="wrap page pr-shell pr-group">
     <header class="pr-intro"><div><p class="eyeline">หอผู้ป่วยจำลอง</p><h1>ศูนย์อาจารย์</h1>
       <p>ติดตามห้องฝึก อ่านหลักฐานรายทักษะ แล้วเลือกจุดที่จะชวนผู้ฝึกทบทวน</p></div>
@@ -12162,8 +12899,6 @@ function prGroupView(ctx,snapshot,heatmap) {
         ${canExport ? `<button type="button" class="btn alt" data-act="pr-export" id="pr-export"
           data-scope-token="${esc(snapshot.token)}">${icon('download',18)} ดาวน์โหลด CSV ของกลุ่มนี้</button>` : ''}</header>
         ${prMapGrid(snapshot,heatmap)}
-        ${scope !== 'examples' && !snapshot.visible.some(prHasResults) && snapshot.people.examples.length ?
-          `<button class="pr-text-link" type="button" data-act="pr-scope" data-scope="examples">ลองดูแผนภาพจากตัวอย่าง ${icon('arrow',18)}</button>` : ''}
         <p class="small muted">แสดงตามรหัส · เลือกรหัสเพื่อเปิดผลและหลักฐานรายคน</p>
         ${prGroupReasoning(heatmap)}
       </section>
@@ -12175,11 +12910,11 @@ function prGroupView(ctx,snapshot,heatmap) {
 return { prGroupView };
 })();
 // professor.js
-const part29 = (()=>{
-const { prDetailView } = part30;
-const { prFeedbackAction } = part31;
-const { prGroupView } = part33;
-const { prGroupCsv, prHasResults, prHeatmap, prReport, prRoute, prScopes, prScopeTarget, prSentAttempts, prSnapshot, prState, prValidRoute } = part32;
+const part35 = (()=>{
+const { prDetailView } = part36;
+const { prFeedbackAction } = part37;
+const { prGroupView } = part38;
+const { prGroupCsv, prHasResults, prHeatmap, prReport, prRoute, prScopes, prScopeTarget, prSentAttempts, prSnapshot, prState, prValidRoute } = part17;
 
 
 
@@ -12245,7 +12980,7 @@ function professorAction(ctx,act,el,event) {
     }
     if (act === 'pr-threshold-edit' || act === 'pr-threshold-save') return prThresholdAction(ctx,snapshot,act,el);
     if (act === 'pr-export') {
-      if (snapshot.token === el.dataset.scopeToken && snapshot.scope !== 'examples' && snapshot.visible.some(prHasResults)) {
+      if (snapshot.token === el.dataset.scopeToken && snapshot.visible.some(prHasResults)) {
         if (ctx.download('MasteryOS-medical-' + snapshot.scope + '.csv',prGroupCsv(snapshot,prHeatmap(ctx,snapshot)), 'text/csv;charset=utf-8')) {
           ctx.say('ขอดาวน์โหลด CSV ของกลุ่มที่เลือกแล้ว');
         }
@@ -12276,7 +13011,7 @@ function professorAction(ctx,act,el,event) {
 return { professorView, professorAction };
 })();
 // plan-reader.js
-const part35 = (()=>{
+const part40 = (()=>{
 
 const PLAN_LIMITS = Object.freeze({ characters:24000, lines:400, topics:24, name:160 });
 
@@ -12501,18 +13236,10 @@ async function readPlanFile(file) {
 return { PLAN_FILE_LIMIT, PLAN_PDF_PAGES, documentText, readDocx, pdfLines, readPdf, readPlanFile };
 })();
 // debrief-match.js
-const part36 = (()=>{
+const part41 = (()=>{
 const { encode, similarity } = part4;
 
 const dbPlanLimit = Object.freeze({characters:24000,lines:400,bytes:5*1024*1024});
-const dbPlanExample = `แผนตัวอย่าง · อภิปรายเคสสมมติ
-ก่อนอภิปราย ทบทวนการซักประวัติและจัดลำดับคำถามที่ยังต้องถาม
-พิจารณาผลตรวจร่างกายและอธิบายว่าจะตรวจอะไรเพิ่มเพราะเหตุใด
-ฝึกวินิจฉัยแยกโรคจากข้อมูลในแฟ้มเคสและบอกข้อจำกัดของข้อมูล
-เปรียบเทียบการตรวจเพิ่มเติมในแต่ละทางเลือกและตั้งคำถามกับข้อมูลที่ยังขาด
-อภิปรายแผนดูแลจากตัวเลือกของโจทย์และทบทวนเหตุผลของตนเอง
-จบด้วยการชั่งหลักฐานสองชิ้นและเขียนเหตุผลที่เชื่อมกับการตัดสินใจ`;
-
 const dbSkillReferences = {
   history:{terms:['ซักประวัติ','ถามประวัติ','คำถามซัก','ลำดับเหตุการณ์','history taking','patient interview','medical history'],
     examples:['ซักประวัติ ถามข้อมูลก่อนตัดสินใจ จัดลำดับคำถาม','history taking patient interview timeline symptoms']},
@@ -12584,19 +13311,19 @@ async function dbFindPlanMatches(text,skill,stillCurrent = () => true) {
       matches.push({start:i + 1,end:i + (combine ? 2 : 1),
         rank:Math.max(0,score) + (terms.length ? .45 : 0) + Math.min(terms.length,2) * .07,
         reason:terms.length ? 'พบคำที่อาจเกี่ยวข้อง · ' + terms.join(' / ') :
-          'เวกเตอร์ข้อความใกล้กับตัวอย่างของทักษะนี้ กรุณาตรวจความหมายในบริบท'});
+          'เวกเตอร์ข้อความใกล้กับแนวของทักษะนี้ กรุณาตรวจความหมายในบริบท'});
     }
   }
   return matches.sort((a,b) => b.rank - a.rank || a.start - b.start).slice(0,5)
     .map(({start,end,reason}) => ({start,end,reason}));
 }
 
-return { dbPlanLimit, dbPlanExample, dbPlanLines, dbReadRange, dbFindPlanMatches };
+return { dbPlanLimit, dbPlanLines, dbReadRange, dbFindPlanMatches };
 })();
 // debrief-model.js
-const part37 = (()=>{
+const part42 = (()=>{
 const { skills } = part2;
-const { prHeatmap, prScopes, prSnapshot, prState } = part32;
+const { prHeatmap, prScopes, prSnapshot, prState } = part17;
 const { skillName, when } = part6;
 
 
@@ -12690,9 +13417,8 @@ function dbSuggestedFields(config,first,next,excerpt = '') {
 
 function dbEvidenceText(basis,skill) {
   const row = basis.aggregate[skill];
-  const prefix = basis.scope === 'examples' ? 'ข้อมูลผลฝึกตัวอย่าง · ' : '';
-  if (!row.n) return prefix + `แผนทั่วไป · ผู้ฝึกที่มีผลเดี่ยวถึงเกณฑ์ในทักษะนี้ 0 จาก ${basis.eligible} คน`;
-  return prefix + `ผลเดี่ยวล่าสุดที่เข้าเกณฑ์ ${row.n} จาก ${basis.eligible} คน · ${row.cases} คู่ผู้ฝึก–เคส`;
+  if (!row.n) return `แผนทั่วไป · ผู้ฝึกที่มีผลเดี่ยวถึงเกณฑ์ในทักษะนี้ 0 จาก ${basis.eligible} คน`;
+  return `ผลเดี่ยวล่าสุดที่เข้าเกณฑ์ ${row.n} จาก ${basis.eligible} คน · ${row.cases} คู่ผู้ฝึก–เคส`;
 }
 
 function dbValidateFields(fields,source) {
@@ -12722,7 +13448,6 @@ function dbLessonText(draft) {
     dbEvidenceText(basis,config.skill),
     'ฐานคะแนนใช้ผลล่าสุดของแต่ละเคสจากโหมดเดี่ยว เฉพาะผู้ฝึกที่มีผลถึงเกณฑ์อย่างน้อย ' + basis.minimum +
       ' เคสต่างกันในทักษะนี้ การอภิปรายคู่และแบบทบทวนเป็นกิจกรรมแยก',
-    ...(config.sourceKind === 'example' ? ['อ่านประกอบจากแผนตัวอย่าง'] : []),
     dbEvidenceCaution,
     '',
     ...Object.entries(dbFieldNames).flatMap(([key,label]) => [label,fields[key].trim(),'']),
@@ -12736,10 +13461,10 @@ function dbLessonText(draft) {
 return { dbMinutes, dbFieldLimit, dbFieldNames, dbEvidenceCaution, dbGroup, dbCaseChoice, dbLessonRoute, dbSources, dbSuggestedFields, dbEvidenceText, dbValidateFields, dbLessonText };
 })();
 // debrief-view.js
-const part38 = (()=>{
+const part43 = (()=>{
 const { esc, href, icon, skillName, when } = part6;
-const { dbReadRange } = part36;
-const { dbEvidenceCaution, dbEvidenceText, dbFieldLimit, dbFieldNames, dbLessonRoute, dbMinutes } = part37;
+const { dbReadRange } = part41;
+const { dbEvidenceCaution, dbEvidenceText, dbFieldLimit, dbFieldNames, dbLessonRoute, dbMinutes } = part42;
 
 
 
@@ -12749,19 +13474,17 @@ function dbPlanPanel(state,record) {
   const range = plan.range;
   return `<details class="db-panel db-plan-panel" id="db-plan-panel"${plan.text || state.read || state.match ? ' open' : ''}>
     <summary><span>อ่านแผนการสอนประกอบ</span><span class="small muted">ทำร่างได้แม้ไม่มีแผน</span></summary>
-    <p>ใช้เอกสารสมมติเท่านั้น งดใส่ชื่อ ข้อมูลผู้ป่วย หรือข้อมูลติดต่อ โมเดลทำงานในเครื่องและข้อเสนออาจคลาดเคลื่อนตามบริบท</p>
+    <p>ใช้แผนการสอนที่ไม่มีชื่อ ข้อมูลผู้ป่วย หรือข้อมูลติดต่อ โมเดลทำงานในเครื่องและข้อเสนออาจคลาดเคลื่อนตามบริบท</p>
     <div class="db-import"><label for="db-file">เลือกแผนจากเครื่อง</label>
       <input id="db-file" type="file" data-change="db-file" accept=".txt,.md,.markdown,.pdf,.docx" aria-describedby="db-file-help">
       <p id="db-file-help" class="small muted">TXT, Markdown, PDF ที่มีตัวอักษร หรือ DOCX ขนาดไม่เกิน 5 MB · สูงสุด 24,000 ตัวอักษรและ 400 บรรทัด</p>
       ${state.read ? '<p class="db-busy" role="status">กำลังอ่านไฟล์ในเครื่อง…</p>' : ''}
       ${plan.name ? `<p class="small">ไฟล์ที่อ่านแล้ว · ${esc(plan.name)}</p>` : ''}
-      ${plan.kind === 'example' ? '<p class="db-tag">กำลังใช้แผนตัวอย่าง</p>' : ''}
       ${plan.emptyPages ? `<p class="notice warn">PDF มี ${plan.emptyPages} หน้าที่อ่านเป็นข้อความไม่ได้ ตรวจเนื้อหาก่อนใช้</p>` : ''}
     </div>
     <label for="db-plan-text">วางหรือแก้ข้อความแผน</label>
     <textarea id="db-plan-text" rows="5" data-input="db-plan-edit" aria-describedby="db-file-help">${esc(plan.text)}</textarea>
     <div class="actions">
-      <button type="button" class="btn alt" data-act="db-example">${plan.text ? 'ใช้แผนตัวอย่างแทนข้อความเดิม' : 'ลองแผนตัวอย่าง'}</button>
       <button type="button" class="btn soft" data-act="db-match"${state.match ? ' disabled' : ''}>หาแนวเชื่อมกับ${esc(skillName[record.settings.skill])}</button>
     </div>
     ${state.match ? '<p class="db-busy" role="status">กำลังหาแนวเชื่อมในข้อความ…</p>' : ''}
@@ -12829,7 +13552,6 @@ function dbDraftView(draft,token,sameConfig,fresh,plan) {
     <h2 id="db-draft-title" tabindex="-1">ร่างกิจกรรมที่แก้ได้</h2>
     <p><strong>${esc(draft.basis.label)} · ${esc(skillName[draft.config.skill])} · ${draft.config.minutes} นาที</strong></p>
     <p class="small muted">หลักฐาน ณ ${esc(when(draft.basis.now,true))} ตามเวลาไทย · ${esc(dbEvidenceText(draft.basis,draft.config.skill))}</p>
-    ${draft.config.sourceKind === 'example' ? '<p class="db-tag">ร่างนี้อ่านประกอบจากแผนตัวอย่าง</p>' : ''}
     ${sameConfig && draft.config.rangeKey && plan.range ? `<details class="db-source-slice"><summary>ดูช่วงแผนที่ใช้ประกอบ</summary>
       <blockquote tabindex="0">${esc(plan.range.excerpt)}</blockquote></details>` : ''}
     ${!sameConfig ? '<p class="notice warn">ตัวเลือกเคส ทักษะ เวลา หรือแผนเปลี่ยนแล้ว ตรวจร่างเดิมได้ หากต้องการใช้ตัวเลือกใหม่ให้สร้างร่างใหม่จากด้านบน</p>' : ''}
@@ -12879,11 +13601,11 @@ function dbRender(ctx,state,record,basis,config,current) {
 return { dbRender };
 })();
 // debrief.js
-const part34 = (()=>{
-const { readPlanFile } = part35;
-const { dbFindPlanMatches, dbPlanExample, dbPlanLimit, dbPlanLines, dbReadRange } = part36;
-const { dbCaseChoice, dbFieldNames, dbGroup, dbLessonText, dbMinutes, dbSources, dbSuggestedFields, dbValidateFields } = part37;
-const { dbRender } = part38;
+const part39 = (()=>{
+const { readPlanFile } = part40;
+const { dbFindPlanMatches, dbPlanLimit, dbPlanLines, dbReadRange } = part41;
+const { dbCaseChoice, dbFieldNames, dbGroup, dbLessonText, dbMinutes, dbSources, dbSuggestedFields, dbValidateFields } = part42;
+const { dbRender } = part43;
 
 
 
@@ -13094,7 +13816,7 @@ function debriefAction(ctx,act,el,event) {
   const state = dbState(ctx);
   if (act === 'db-plan-edit') {
     if (typeof el.value === 'string') {
-      const kind = state.plan.kind === 'example' ? 'example' : el.value.trim() ? 'paste' : 'none';
+      const kind = el.value.trim() ? 'paste' : 'none';
       dbReplacePlan(state,el.value,kind);
     }
     return true;
@@ -13115,10 +13837,6 @@ function debriefAction(ctx,act,el,event) {
   const record = dbRecord(state,basis);
   switch (act) {
     case 'db-file': dbLoadFile(ctx,state,el); return true;
-    case 'db-example':
-      dbReplacePlan(state,dbPlanExample,'example');
-      dbStatus(ctx,state,'เปิดแผนตัวอย่างแล้ว','db-plan-text');
-      return true;
     case 'db-match': dbSearch(ctx,state,record); return true;
     case 'db-pick-range': {
       const start = dbInteger(el.dataset.start);
@@ -13163,13 +13881,13 @@ function debriefAction(ctx,act,el,event) {
 return { debriefLeave, debriefView, debriefAction };
 })();
 // live.js
-const part39 = (()=>{
-const { isRoom } = part12;
+const part44 = (()=>{
+const { isRoom } = part14;
 const { steps } = part7;
 const { esc, when, portrait, icon, modeName } = part6;
-const { roomQrGeometry } = part25;
+const { roomQrGeometry } = part31;
 const { classInvite } = part8;
-const { classroomQr } = part13;
+const { classroomQr } = part19;
 
 
 
@@ -13194,7 +13912,7 @@ function hostEntry(ctx){
     <p>แสดง QR ให้ผู้เรียนสแกน เทียบรหัสผู้ฝึกกับหน้าจอของเขา แล้วกดรับเข้าห้องทีละคน</p>
     <form class="stack" data-submit="lx-host">
       <label>เคสแนะนำสำหรับห้องนี้<select id="lx-focus" name="focus"><option value="">ให้ผู้เรียนเลือกเอง</option>${ctx.cases.map(c=>`<option value="${c.id}">${esc(c.title)} · ${esc(c.field)}</option>`).join('')}</select></label>
-      <p class="notice warn">ใช้สำหรับกลุ่มทดลองเท่านั้น ผลที่ผู้เรียนส่งจะอยู่ในเบราว์เซอร์ของอาจารย์ เปิดหน้านี้ค้างไว้และใช้เครื่องส่วนตัว การรีเฟรชจะปิดห้อง</p>
+      <p class="notice warn">ผลที่ผู้เรียนส่งจะอยู่ในเบราว์เซอร์ของอาจารย์ เปิดหน้านี้ค้างไว้และใช้เครื่องส่วนตัว การรีเฟรชจะปิดห้อง</p>
       ${shareInfo}
       <div class="actions"><button class="btn blue" id="lx-host">${icon('live')} เปิดห้องและสร้าง QR</button><a class="btn alt" href="#professor">ดูศูนย์อาจารย์</a></div>
     </form>
@@ -13204,7 +13922,7 @@ function studentEntry(ctx){
   const initial=ctx.classroom?.id||parseCode(ctx.parts[1])||'';
   return `<div class="lx-start stack">
     <div class="eyeline">${icon('live')} สำหรับนักศึกษา</div><h1>เข้าห้องฝึกสด</h1>
-    <p>รหัสฝึกของคุณ <strong>${esc(ctx.profile.id)}</strong> ใช้ให้ผู้สอนตรวจตอนเข้าห้อง</p>
+    <p>${ctx.classroom?.seat?`คุณคือ <strong>เลขที่ ${ctx.classroom.seat.no}</strong> ผู้สอนจะเห็นเลขที่นี้ตอนรับเข้าห้อง`:`รหัสฝึกของคุณ <strong>${esc(ctx.profile.id)}</strong> ใช้ให้ผู้สอนตรวจตอนเข้าห้อง`}</p>
     <form data-submit="lx-enter" class="stack">
       <label>รหัสหรือลิงก์ที่อาจารย์ให้<input id="lx-code" name="code" ${ctx.classroom?'readonly':''} value="${esc(initial?pretty(initial):ctx.state.roomText||'')}" required autocomplete="off" autocapitalize="characters" maxlength="500" placeholder="วางลิงก์ หรือรหัสห้อง 20 ตัว"></label>
       <p>หลังเข้าห้อง อาจารย์จะเห็นรหัสฝึก ขั้นที่กำลังทำ และผลที่กดส่งระหว่างอยู่ในห้อง รวมคำอธิบายเหตุผลของคุณ</p>
@@ -13241,10 +13959,10 @@ function host(ctx,s){
       <section class="notice stack" id="lx-pending">
         <h3>รออนุญาต · ${s.pending.length}</h3>
         <p>ตรวจรหัสกับหน้าจอผู้เรียนก่อนรับเข้าห้อง</p>
-        ${s.pending.map(m=>`<div class="lx-who"><strong>${esc(m.id)}</strong><div class="actions"><button class="btn small" data-act="lx-admit" data-id="${m.id}">รับเข้าห้อง</button><button class="btn small alt" data-act="lx-deny" data-id="${m.id}">ปฏิเสธ</button></div></div>`).join('')}
+        ${s.pending.map(m=>`<div class="lx-who"><strong>${esc(ctx.nameOf(m.id)||m.id)}</strong><div class="actions"><button class="btn small" data-act="lx-admit" data-id="${m.id}">รับเข้าห้อง</button><button class="btn small alt" data-act="lx-deny" data-id="${m.id}">ปฏิเสธ</button></div></div>`).join('')}
       </section>
       ${s.members.length?s.members.map(m=>`<div class="lx-who">
-       <div><b>${esc(m.id)}</b> · ${m.slow?'รอสัญญาณ':esc(steps[m.step])}
+       <div><b>${esc(ctx.nameOf(m.id)||m.id)}</b> · ${m.slow?'รอสัญญาณ':esc(steps[m.step])}
        <p class="small muted">${esc(ctx.byId(m.caseId)?.title||'')} ${esc(modeName[m.mode]||'')} · ${when(m.at,true)}</p></div>
        <div class="actions">${ctx.faculty.learners.some(p=>p.id===m.id)?`<a class="btn alt small" href="#professor/${m.id}">ดูรายคน</a>`:''}
        ${m.online?`<button class="plain-link small" data-act="lx-kick" data-id="${m.id}">ตัดการเชื่อมต่อ</button>`:''}</div>
@@ -13260,7 +13978,7 @@ function learner(ctx,s){
   const c=ctx.byId(s.focusCase);
   return `<div class="lx-start stack">
     <div class="eyeline">${icon('live')} เชื่อมต่อกับอาจารย์แล้ว</div>
-    <h1>เข้าห้องเรียบร้อย</h1><p>รหัสฝึก <strong>${esc(ctx.profile.id)}</strong> · ${s.sharePast?'รวมผลย้อนหลัง':'ส่งเฉพาะผลตั้งแต่ขอเข้าห้อง'}</p>
+    <h1>เข้าห้องเรียบร้อย</h1><p>${ctx.classroom?.seat?`<strong>เลขที่ ${ctx.classroom.seat.no}</strong>`:`รหัสฝึก <strong>${esc(ctx.profile.id)}</strong>`} · ${s.sharePast?'รวมผลย้อนหลัง':'ส่งเฉพาะผลตั้งแต่ขอเข้าห้อง'}</p>
     ${c?`<div class="actions">${portrait(c,72)}<div>อาจารย์ชวนฝึก<h2>${esc(c.title)}</h2></div></div>`:''}
     <div class="actions"><a class="btn blue" href="${ctx.classroom?'#class':c?'#sim/'+c.id+'/patient':'#sim'}">${icon('stethoscope')} ${ctx.classroom?'ไปทำงานในห้อง':c?'เปิดเคสที่แนะนำ':'เลือกเคสฝึก'}</a><a class="btn alt" href="#home">กลับหน้าหลัก</a></div>
     <p class="notice" role="status">${s.receipt?'อุปกรณ์อาจารย์ยืนยันแล้ว '+s.sent+' รายการ (นับรอบฝึกและข้อทบทวน) · '+when(s.receipt.at,true):'รอการยืนยันจากอุปกรณ์อาจารย์'}</p>
@@ -13278,12 +13996,12 @@ function liveView(ctx){
       <p>${esc(ctx.classroom.teacher)} · เฉพาะห้องรหัสท้าย ${ctx.classroom.id.slice(-5)}</p>
       <p>${teacher?'เปิดรับผลเพื่อให้ผู้เรียนค้นหาห้องด้วยรหัส รับงานล่าสุดและส่งคำตอบมาที่เครื่องนี้':'ทำงานเสร็จก่อนเชื่อมสดแล้วหรือยัง เลือกรวมผลก่อนเชื่อมสดเพื่อส่งงานเก่าของห้องนี้ให้อาจารย์ด้วย'}</p>
       <a href="#class" class="btn alt">กลับไปที่งานในห้อง</a><hr class="rule"><p>ถ้าเวลาว่างไม่ตรงกัน คุณส่งผลหรือรับคำแนะนำผ่านไฟล์ได้</p><a href="#data/results">จัดการไฟล์ผล</a></aside>`:`<aside><div class="lx-icon">${icon(teacher?'team':'book',42)}</div><h2>${teacher?'อยากลองก่อนเปิดห้อง':'เป็นอาจารย์ผู้สอน'}</h2>
-    <p>${teacher?'เปิดข้อมูลตัวอย่าง 6 คนเพื่อดูแผนภาพรายทักษะและตัวอย่างผลการฝึก':'เปิดห้องเพื่อดูการฝึกสดและให้คำแนะนำรายบุคคล'}</p>
-    <a class="btn alt" href="${teacher?'#professor/D01':'#live/teach'}">${teacher?'ดูตัวอย่าง':'เปิดห้องอาจารย์'} ${icon('arrow',16)}</a>
+    <p>${teacher?'สร้างห้องเรียนเพื่อออกรหัสนักศึกษา กำหนดรายวิชา และดูระดับรายคน':'เปิดห้องเพื่อดูการฝึกสดและให้คำแนะนำรายบุคคล'}</p>
+    <a class="btn alt" href="${teacher?'#classes/new':'#live/teach'}">${teacher?'สร้างห้องเรียน':'เปิดห้องอาจารย์'} ${icon('arrow',16)}</a>
     <hr class="rule"><h3>ถ้าไม่ได้อยู่ในห้องพร้อมกัน</h3><p>ส่งไฟล์ผลหรือรับคำแนะนำได้ภายหลัง</p><a href="#data/results">ไปที่เมนูข้อมูล</a></aside>`}</div>`;
   else if(s.status==='open')view=host(ctx,s);
   else if(s.status==='joined')view=learner(ctx,s);
-  else view=`<div class="lx-start stack"><h1>${s.status==='waiting'?'รออาจารย์รับเข้าห้อง':'กำลังเชื่อมต่อ'}</h1>${s.role==='learner'?`<p>แจ้งรหัสนี้ให้อาจารย์ตรวจสอบ</p><h2>${esc(ctx.profile.id)}</h2>`:''}<div><button class="btn alt" data-act="lx-stop">ยกเลิก</button></div></div>`;
+  else view=`<div class="lx-start stack"><h1>${s.status==='waiting'?'รออาจารย์รับเข้าห้อง':'กำลังเชื่อมต่อ'}</h1>${s.role==='learner'?`<p>${ctx.classroom?.seat?'แจ้งเลขที่นี้ให้อาจารย์ตรวจสอบ':'แจ้งรหัสนี้ให้อาจารย์ตรวจสอบ'}</p><h2>${ctx.classroom?.seat?'เลขที่ '+ctx.classroom.seat.no:esc(ctx.profile.id)}</h2>`:''}<div><button class="btn alt" data-act="lx-stop">ยกเลิก</button></div></div>`;
   return `<div class="wrap page stack">${s.message||s.roomNote?`<p class="notice warn" role="status">${esc(s.message||s.roomNote)}</p>`:''}${view}</div>`;
 }
 function liveAction(ctx,act,el){
@@ -13329,7 +14047,7 @@ function liveAction(ctx,act,el){
 return { liveView, liveAction };
 })();
 // transfer.js
-const part40 = (()=>{
+const part45 = (()=>{
 const { shareResults, acceptNote, combineResults, parseData } = part7;
 const { checkScope, scopedDoc } = part8;
 const { cleanPersonal, cleanFacultyCopy } = part9;
@@ -13363,9 +14081,10 @@ function previewTransfer(ctx,key,docs,revert=false){
     for(const doc of docs){
       const result=combineResults(faculty,doc);
       const count=doc.attempts.length+doc.reviews.length;
-      if(!count){lines.push(result.id+' · ไม่มีผลฝึกในไฟล์');continue;}
+      const room=ctx.classroom,name=ctx.nameOf?.(result.id),who=name?name+' ('+result.id+')':result.id+(room?.gate?' · ไม่อยู่ในรายการรหัสของห้องนี้':'');
+      if(!count){lines.push(who+' · ไม่มีผลฝึกในไฟล์');continue;}
       added+=result.added;
-      lines.push(result.id+' · เพิ่ม '+result.attempts+' รอบและ '+result.reviews+' ข้อ · ซ้ำ '+(count-result.added)+' รายการ');
+      lines.push(who+' · เพิ่ม '+result.attempts+' รอบและ '+result.reviews+' ข้อ · ซ้ำ '+(count-result.added)+' รายการ');
       faculty={...faculty,learners:result.learners};
     }
     return {docs,base:ctx.faculty,lines,added,learners:faculty.learners,action:'รวมผลในเครื่องอาจารย์'};
@@ -13430,7 +14149,7 @@ function dataView(ctx){
           ${pv.lines.filter(Boolean).map(line=>`<p>${esc(line)}</p>`).join('')}
           ${isBackup?'<p>ข้อมูลส่วนนี้ในเครื่องจะถูกแทนที่ ระบบเก็บฉบับก่อนหน้าให้ย้อนกลับได้หนึ่งครั้ง</p>':''}
           ${pv.added?`<button class="btn" data-act="dx-apply">${pv.action}</button>`:'<p>ยังไม่มีรายการใหม่ให้บันทึก</p>'}
-          <button class="btn alt" data-act="dx-cancel">ปิดตัวอย่าง</button>
+          <button class="btn alt" data-act="dx-cancel">ยกเลิก</button>
         </div>`:''}
       </section>`}
     </div>
@@ -13472,7 +14191,7 @@ function dataAction(ctx,act,el){
     if(act==='dx-cancel'){d.preview=null;d.raw='';ctx.render({focus:'dx-file'})}
     if(act==='dx-apply'&&p?.added){
       const fresh=previewTransfer(ctx,key,p.docs,p.revert);
-      if(p.base!==fresh.base)throw Error('ข้อมูลเปลี่ยนระหว่างตรวจ กรุณาเปิดตัวอย่างอีกครั้ง');
+      if(p.base!==fresh.base)throw Error('ข้อมูลเปลี่ยนระหว่างตรวจ กรุณาเลือกไฟล์อีกครั้ง');
       if(key==='results'){
         if(!ctx.saveFaculty(f=>{f.learners=fresh.learners}))return true;
         d.result='เพิ่มผลแล้ว '+fresh.added+' รายการ';
@@ -13494,25 +14213,91 @@ function dataAction(ctx,act,el){
 
 return { previewTransfer, dataView, dataAction };
 })();
+// course-edit.js
+const part46 = (()=>{
+const { esc, href, icon, portrait, skillName } = part6;
+const { cases } = part1;
+const { courseLimit, courseTemplates, levelDefaults, sourceOf, templateOf } = part12;
+
+
+
+const back=`<a class="cr-back" href="#class">${icon('back',18)} กลับห้องเรียน</a>`;
+function coursesPage(ctx){
+  const room=ctx.classroom,key=ctx.parts[1];
+  if(key==='new')return editor(ctx,templateOf(ctx.parts[2])||null,true);
+  if(key==='edit'){
+    const course=room.courses.find(c=>c.id===ctx.parts[2]);
+    if(course)return editor(ctx,course,false);
+  }
+  const full=room.courses.length>=courseLimit.courses,unused=courseTemplates.filter(t=>!room.courses.some(c=>c.id===t.id));
+  return `<div class="wrap page stack lv-page">${back}<header><p class="eyeline">${icon('book',19)} สำหรับอาจารย์ · ${esc(room.name)}</p><h1>รายวิชา วัตถุประสงค์ และระดับเป้าหมาย</h1>
+    <p>กำหนดว่านักศึกษาต้องทำอะไรได้ และต้องถึงระดับไหน Dashboard ของทั้งสองฝั่งจะใช้เกณฑ์นี้</p></header>
+    ${room.courses.length?`<ul class="lv-courses lv-manage">${room.courses.map((c,i)=>`<li class="lv-course lv-hue-${i%6}"><div class="lv-course-top"><span>${esc(c.code||'รายวิชา')}</span><b>${sourceOf(c)==='template'?'ตามแบบ Course':'อาจารย์กำหนด'}</b></div>
+      <div class="stack lv-manage-body"><h2>${esc(c.title)}</h2><ol class="lv-aims">${c.objectives.map(o=>`<li>${esc(o.text)} <span class="small muted">${esc(skillName[o.skill])} → ${esc(c.levels[o.target].name)} ${c.levels[o.target].min}%</span></li>`).join('')}</ol>
+      <p class="small muted">${c.caseIds.length} เคส · ต้องมีผลอย่างน้อย ${c.evidence} เคส · ${room.roster.filter(s=>!s.off&&s.courses.includes(c.id)).length} คนมีสิทธิ์เรียน</p>
+      <div class="actions"><a class="btn small" href="${href('courses/edit/'+c.id)}" aria-label="แก้ไข ${esc(c.title)}">${icon('edit',17)} แก้ไข</a><a href="${href('levels/c/'+c.id)}">ดูระดับผู้เรียน</a></div></div></li>`).join('')}</ul>`:'<p class="notice">ห้องนี้ยังไม่มีรายวิชา เลือกแบบ Course ด้านล่าง หรือสร้างเอง</p>'}
+    <section class="lv-block"><h2>เพิ่มรายวิชา</h2>${full?`<p>มีครบ ${courseLimit.courses} รายวิชาแล้ว ลบรายวิชาที่ไม่ใช้ก่อนเพิ่มใหม่</p>`:`<div class="ac-picks">
+      ${unused.map(t=>`<a class="ac-pick" href="${href('courses/new/'+t.id)}"><b>${esc(t.title)}</b><span class="small muted">${t.objectives.length} วัตถุประสงค์ · ${t.caseIds.length} เคส · แก้ไขได้</span></a>`).join('')}
+      <a class="ac-pick ac-own" href="#courses/new"><b>${icon('plus',18)} สร้างรายวิชาเอง</b><span class="small muted">เริ่มจากแบบว่าง</span></a></div>`}</section>
+    <p class="small muted">หลังแก้รายวิชาหรือสิทธิ์ ให้ส่งลิงก์ห้องฉบับล่าสุด หรือเปิดรับสดเพื่อให้เครื่องนักศึกษาอัปเดต</p></div>`;
+}
+function editor(ctx,course,fresh){
+  const room=ctx.classroom,levels=course?.levels||levelDefaults,count=Math.max(1,course?.objectives.length||1);
+  const rows=Array.from({length:courseLimit.objectives},(_,i)=>{
+    const o=course?.objectives[i],shown=i<count;
+    return `<fieldset class="ac-aim" id="ac-aim-${i}" ${shown?'':'hidden'}><legend>วัตถุประสงค์ข้อ ${i+1}</legend>
+      <label class="ac-wide">นักศึกษาทำอะไรได้<input name="text-${i}" id="ac-text-${i}" maxlength="90" value="${esc(o?.text||'')}" placeholder="เช่น ซักประวัติได้ครบสัญญาณอันตราย"></label>
+      <label>วัดจากทักษะ<select name="skill-${i}">${Object.entries(skillName).map(([k,n])=>`<option value="${k}"${o?.skill===k?' selected':''}>${esc(n)}</option>`).join('')}</select></label>
+      <label>ระดับเป้าหมาย<select name="target-${i}">${[1,2,3].map(n=>`<option value="${n}"${(o?.target??2)===n?' selected':''}>ระดับ ${n+1} · ${esc(levels[n].name)}</option>`).join('')}</select></label>
+      ${i?`<button type="button" class="plain-link" data-act="ac-aim-off" data-row="${i}">เอาข้อ ${i+1} ออก</button>`:''}</fieldset>`;
+  }).join('');
+  return `<div class="wrap page stack cr-work"><a class="cr-back" href="#courses">${icon('back',18)} รายวิชาทั้งหมด</a>
+    <header><p class="eyeline">${icon('book',19)} สำหรับอาจารย์</p><h1>${fresh?'เพิ่มรายวิชา':'แก้ไขรายวิชา'}</h1><p>ระบบคิดระดับจากรอบล่าสุดของแต่ละเคส แล้วเทียบกับเกณฑ์ที่ตั้งไว้ตรงนี้</p></header>
+    <form class="stack ac-form" data-submit="ac-course-save" data-id="${fresh?(course?.id||''):course.id}" data-fresh="${fresh?1:''}">
+      <div class="cr-fieldset"><label>ชื่อรายวิชา<input name="title" id="ac-title" required maxlength="60" value="${esc(course?.title||'')}" placeholder="เช่น ทักษะคลินิกพื้นฐาน"></label>
+      <label>รหัสวิชา (ถ้ามี)<input name="code" maxlength="16" value="${esc(course?.code||'')}" placeholder="เช่น MED 301"></label></div>
+      <section class="stack"><h2>1. วัตถุประสงค์และระดับเป้าหมาย</h2>${rows}<div><button type="button" class="btn alt small" data-act="ac-aim-on" id="ac-aim-on" ${count>=courseLimit.objectives?'hidden':''}>${icon('plus',17)} เพิ่มวัตถุประสงค์</button></div></section>
+      <section class="stack"><h2>2. เกณฑ์แต่ละระดับ</h2><p class="muted">ตั้งชื่อระดับเองได้ คะแนนตั้งต้นเป็นค่าแนะนำ ปรับให้ตรงกับเกณฑ์ของคณะ</p><div class="ac-levels">${levels.map((l,i)=>`<div class="ac-level lv-l${i}"><b>ระดับ ${i+1}</b><label>ชื่อระดับ<input name="level-${i}" required maxlength="24" value="${esc(l.name)}" data-input="ac-level-name" data-row="${i}"></label>
+        <label>ตั้งแต่ (%)<input name="min-${i}" type="number" inputmode="numeric" min="${i}" max="100" required value="${l.min}" ${i?'':'readonly'}></label></div>`).join('')}</div>
+      <label class="ac-half">ต้องมีผลอย่างน้อยกี่เคสจึงสรุปว่าบรรลุ<select name="evidence">${[1,2,3,4].map(n=>`<option value="${n}"${(course?.evidence??2)===n?' selected':''}>${n} เคส</option>`).join('')}</select></label></section>
+      <fieldset class="stack ac-cases"><legend><h2>3. เคสในรายวิชา</h2></legend><div class="ac-checks">${cases.map(c=>`<label class="ac-check"><input type="checkbox" name="case" value="${c.id}"${course?.caseIds.includes(c.id)?' checked':''}>${portrait(c,42)}<span>${esc(c.title)}<small>${esc(c.field)} · ยาก ${c.level}</small></span></label>`).join('')}</div></fieldset>
+      ${fresh?`<label class="ac-inline"><input type="checkbox" name="everyone" checked> ให้ทุกรหัสในห้องเรียนรายวิชานี้ได้เลย</label>`:''}
+      <p class="notice warn" id="ac-course-error" role="alert" tabindex="-1" hidden></p>
+      <div class="actions"><button class="btn">${fresh?'เพิ่มรายวิชา':'บันทึกการแก้ไข'}</button><a class="btn alt" href="#courses">ยกเลิก</a>${fresh?'':`<details class="ac-remove" id="ac-remove"><summary>ลบรายวิชานี้</summary><p>ผลฝึกเดิมยังอยู่ แต่จะไม่ใช้เกณฑ์ของรายวิชานี้อีก</p><button type="button" class="btn alt small" data-act="ac-course-remove" data-id="${course.id}">ยืนยันลบรายวิชา</button></details>`}</div>
+    </form></div>`;
+}
+
+return { coursesPage };
+})();
 // main.js
 const part0 = (()=>{
 const { cases, findCase } = part1;
-const { evaluate, report, seedProfiles, learningReviewDate } = part2;
+const { evaluate, report, learningReviewDate } = part2;
 const { analyzeReason } = part3;
 const { icon, esc } = part6;
 const { uid } = part7;
 const { classDirectory } = part8;
-const { classroomAction, leaveClassPage } = part11;
-const { classroomView } = part13;
-const { studentView, studentAction } = part16;
-const { simView, simAction } = part20;
-const { pairView, pairAction, pairLeave } = part24;
-const { mentorView, mentorAction } = part28;
-const { professorView, professorAction } = part29;
-const { debriefView, debriefAction, debriefLeave } = part34;
-const { createLive } = part12;
-const { liveAction, liveView } = part39;
-const { dataView, dataAction } = part40;
+const { classroomAction, leaveClassPage } = part13;
+const { classroomView } = part19;
+const { studentView, studentAction } = part22;
+const { simView, simAction } = part26;
+const { pairView, pairAction, pairLeave } = part30;
+const { mentorView, mentorAction } = part34;
+const { professorView, professorAction } = part35;
+const { debriefView, debriefAction, debriefLeave } = part39;
+const { createLive } = part14;
+const { liveAction, liveView } = part44;
+const { dataView, dataAction } = part45;
+const { enterPage, codesPage } = part20;
+const { accessAction } = part15;
+const { coursesPage } = part46;
+const { coursePage, levelsPage, seatTitle } = part16;
+const { casesFor } = part12;
+
+
+
+
+
 
 
 
@@ -13542,11 +14327,11 @@ const destinations=[
   ['home','หน้าหลัก','home'],['sim','ห้องจำลอง','stethoscope'],['mentor','อาจารย์ AI','speech'],
   ['progress','พัฒนาการ','chart'],['professor','ผู้สอน','team']
 ];
-const screens={classes:classroomView,join:classroomView,class:classroomView,home:studentView,sim:simView,pair:pairView,result:simView,mentor:mentorView,progress:studentView,review:studentView,professor:professorView,debrief:debriefView,live:liveView,data:dataView};
-const actions=[classroomAction,studentAction,simAction,pairAction,mentorAction,professorAction,debriefAction,liveAction,dataAction];
+const screens={classes:classroomView,join:classroomView,class:classroomView,home:studentView,sim:simView,pair:pairView,result:simView,mentor:mentorView,progress:studentView,review:studentView,professor:professorView,debrief:debriefView,live:liveView,data:dataView,enter:enterPage,codes:codesPage,courses:coursesPage,course:coursePage,levels:levelsPage};
+const teacherOnly=['professor','debrief','codes','courses','levels'];
+const actions=[classroomAction,accessAction,studentAction,simAction,pairAction,mentorAction,professorAction,debriefAction,liveAction,dataAction];
 let toastTimeout,refreshTimeout,queued=false;
 let snapshot=null,cachedUser=null,cachedDay=null;
-const sample=seedProfiles(cases,Date.now());
 const brand=`<svg class="mos-badge" viewBox="0 0 46 46" fill="none" aria-hidden="true"><rect width="46" height="46" fill="currentColor" rx="14"/><path d="M8.5 14c5.5-2 10-1 14.5 2 4-3 9.5-4 14.5-2v19c-5-2-10-1-14.5 2-4.5-3-9-4-14.5-2zM23 16v19" stroke="white" stroke-width="2.2" stroke-linejoin="round"/><path d="M15.5 19v7m-3.5-3.5h7" stroke="#FFDB7E" stroke-width="2.3" stroke-linecap="round"/><path d="M27.5 21l2.2 2.5 4.5-5" stroke="white" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 function announce(msg){
   const area=el('announce');
@@ -13558,14 +14343,20 @@ function announce(msg){
 function currentRoute(){
   let parts;
   try{parts=location.hash.replace(/^#/,'').split('/').map(p=>decodeURIComponent(p))}catch{return ['home']}
-  if(!parts[0]||parts[0]==='main')return ['classes'];
+  if(!parts[0]||['main','student','faculty'].includes(parts[0]))return ['classes'];
   if(parts[0]==='join')return ['join'];
-  if(rooms.current?.role==='learner'&&['professor','debrief'].includes(parts[0]))return ['class'];
+  const here=rooms.current;
+  if(here?.role==='locked'&&!['classes','enter'].includes(parts[0]))return ['enter'];
+  if(parts[0]==='enter'&&!here?.gate)return here?['class']:['classes'];
+  if(here?.role==='learner'&&teacherOnly.includes(parts[0]))return ['class'];
+  if(['codes','courses','levels'].includes(parts[0])&&!here)return ['classes'];
+  if(['courses','levels'].includes(parts[0])&&!here.gate)return ['codes'];
+  if(parts[0]==='course'&&here?.role!=='learner')return here?.gate&&parts[1]?['courses','edit',parts[1]]:['home'];
   if(rooms.current?.role==='learner'&&parts[0]==='live'&&parts[1]==='teach')return ['live'];
   return Object.hasOwn(screens,parts[0])&&parts.length<5&&parts.every(x=>x.length<100)?parts:['missing'];
 }
 function navigate(route){
-  if(location.hash==='#'+route)render({top:true});
+  if(location.hash==='#'+route){ctx.parts=currentRoute();render({top:true})}
   else location.hash=route;
 }
 function download(name,content,mime='text/plain;charset=utf-8'){
@@ -13588,8 +14379,22 @@ function write(fn){
   catch(err){announce(err?.message||'ยังบันทึกไม่สำเร็จ ลองตรวจข้อมูลที่กรอก');return false}
   finally{problem()}
 }
+// A learner code opens only the cases of its courses, on every screen.
+let scope=null;
+function view(){
+  const c=rooms.current,limited=c?.role==='learner'&&c.gate;
+  if(scope&&scope.room===(limited?c:null))return scope;
+  const open=limited?casesFor({...c,courses:rooms.record(c.id).courses},c.seat.courses):null;
+  const list=open?cases.filter(x=>open.has(x.id)):cases;
+  scope={room:limited?c:null,cases:list,map:new Map(list.map(x=>[x.id,x]))};snapshot=null;
+  return scope;
+}
+function relink(){
+  clearTimeout(refreshTimeout);ctx.live.stop('',true);
+  store=rooms.currentStore();ctx.resetContext();ctx.live=createLive(ctx,liveChanged);ctx.state.closing=false;queued=false;
+}
 const ctx={
-  cases,byId:findCase,rooms,state:{},uid,parts:currentRoute(),now:Date.now(),render,go:navigate,download,say:announce,
+  get cases(){return view().cases},byId:id=>view().map.get(id),rooms,state:{},uid,parts:currentRoute(),now:Date.now(),render,go:navigate,download,say:announce,
   get store(){return store},
   get classroom(){return rooms.current},
   get receivedIds(){return new Set(rooms.current?.receipts||[])},
@@ -13603,14 +14408,24 @@ const ctx={
       this.state.closing=false;queued=false;
     }else if(!id){delete this.state.professor}
   },
+  unlock(id,pass){rooms.unlock(id,pass);relink()},
+  lock(){if(this.live.state.status!=='off')throw Error('ปิดการเชื่อมต่อสดก่อนออกจากรหัส');rooms.lock(rooms.selected);relink()},
+  amend(fn,quiet){const saved=rooms.amend(rooms.selected,fn,quiet);if(!quiet)this.live.lessonChanged();return saved},
+  nameOf(id){const s=rooms.current?.roster?.find(x=>x.id===id);return s?seatTitle(s):''},
+  get oldWork(){
+    const c=rooms.current;
+    if(!c?.seat||c.hosted)return 0;
+    const old=rooms.storeFor(c.id).profile.attempts,have=new Set(store.profile.attempts.map(a=>a.id));
+    return old.some(a=>have.has(a.id))?0:old.length;
+  },
   get profile(){return store.profile},
   get draft(){return store.draft},
   get faculty(){return store.faculty},
-  get demos(){return rooms.current?[]:sample.map(p=>({...p,notes:store.faculty.examples[p.id]||[]}))},
   get report(){
     const day=learningReviewDate(this.now);
+    const open=view().cases;
     if(!snapshot||cachedUser!==store.profile||day!==cachedDay){
-      snapshot=report(cases,store.profile,analyzeReason,this.now);cachedDay=day;cachedUser=store.profile;
+      snapshot=report(open,store.profile,analyzeReason,this.now);cachedDay=day;cachedUser=store.profile;
     }
     return snapshot;
   },
@@ -13627,24 +14442,23 @@ const ctx={
 };
 ctx.live=createLive(ctx,liveChanged);
 function nav(){
-  const route=ctx.parts[0],active=(route==='result'||route==='pair')?'sim':route==='review'?'progress':route==='debrief'?'professor':route;
+  const route=ctx.parts[0],active=(route==='result'||route==='pair')?'sim':route==='review'?'progress':['debrief','levels','courses','codes'].includes(route)?'professor':route;
   const current=path=>path===active?' aria-current="page"':'';
   const classroom=ctx.classroom;
-  const hub=['classes','join'].includes(route)||route==='class'&&!classroom;
+  const hub=['classes','join'].includes(route)||route==='enter'||route==='class'&&!classroom;
   const menu=destinations.filter(x=>x[0]!=='professor'||classroom?.role!=='learner');
   const newHeader=`<div class="wrap mos-bar ${hub?'cr-top':''}">
     <a class="mos-name" href="#classes" title="กลับห้องเรียนของฉัน">${brand}<span>MasteryOS<small>ห้องฝึกแพทย์</small></span></a>
     ${hub?`<nav aria-label="เมนูห้องเรียน" class="cr-head-nav"><a href="#classes">${icon('grid',18)} ห้องเรียนของฉัน</a>${route==='join'||ctx.parts[1]==='new'?'':`<a href="#classes/new">${icon('plus',18)} สร้างห้องเรียน</a>`}</nav>`:`<nav class="mos-menu" aria-label="เมนูหลัก">${menu.map(([hash,label,glyph])=>`<a href="#${hash}"${current(hash)}>${icon(glyph,20)}<span>${esc(label)}</span></a>`).join('')}</nav>
     <nav class="mos-util" aria-label="ห้องสดและข้อมูล"><a href="#live"${current('live')}>${icon('live',18)} ห้องสด</a><a href="#data" aria-label="ข้อมูลและสำเนา" title="ข้อมูลและสำเนา"${current('data')}>${icon('layers',22)}</a></nav>`}
   </div>${hub?'':`<div class="cr-ribbon"><div class="wrap">
-    ${classroom?`<a href="#class" class="cr-here">${icon('book',17)} <span>${esc(classroom.name)} · ${esc(classroom.teacher)} <small>${classroom.id.slice(-5)}</small></span></a><a href="#class">งานในห้อง</a>`:`<span class="cr-here">${icon('user',17)} พื้นที่ฝึกส่วนตัว</span>`}
+    ${classroom?`<a href="#class" class="cr-here">${icon('book',17)} <span>${esc(classroom.name)} · ${esc(classroom.teacher)} <small>${classroom.id.slice(-5)}</small></span></a>${classroom.gate&&classroom.role==='teacher'?`<a href="#levels">ระดับผู้เรียน</a><a href="#courses">รายวิชา</a><a href="#codes">รหัส</a>`:`<a href="#class">${classroom.seat?'รายวิชาและความสำเร็จ':'งานในห้อง'}</a>`}${classroom.gate?`<button class="plain-link ac-role-chip" data-act="ac-lock">${classroom.role==='teacher'?'อาจารย์':'เลขที่ '+classroom.seat.no} · เปลี่ยนรหัส</button>`:''}`:`<span class="cr-here">${icon('user',17)} พื้นที่ฝึกส่วนตัว</span>`}
     <a href="#classes">${icon('grid',16)} ${classroom?'สลับห้อง':'ห้องเรียนของฉัน'}</a>
   </div></div>`}`;
-  const key=[active,route==='classes'?ctx.parts[1]:'',classroom?.id,classroom?.updated,hub].join('|');
+  const key=[active,route==='classes'?ctx.parts[1]:'',classroom?.id,classroom?.updated,classroom?.role,classroom?.seat?.id,hub].join('|');
   if(el('top').dataset.route!==key){el('top').innerHTML=newHeader;el('top').dataset.route=key}
-  const pharm=location.protocol==='file:'?'./MasteryOS-TH-v4.html':'./pharm.html?v=4#student/dashboard';
   if(el('foot').dataset.key!==String(hub)){el('foot').dataset.key=String(hub);el('foot').innerHTML=`<div class="wrap mos-foot"><div><strong>MasteryOS · ห้องฝึกแพทย์</strong>ฝึกกับเคสสมมติเท่านั้น ไม่ใช้ดูแลผู้ป่วยจริงหรือรับรองวิชาชีพ</div>
-   <div class="actions">${hub?'<a href="#classes/restore">ย้ายห้องจากสำเนา</a>':'<a href="#data/personal">ข้อมูลและสำเนา</a><a href="#review">ทบทวน</a>'}<a href="${pharm}">PHARM 201</a></div></div>`;}
+   <div class="actions">${hub?'<a href="#classes/restore">ย้ายห้องจากสำเนา</a>':'<a href="#data/personal">ข้อมูลและสำเนา</a><a href="#review">ทบทวน</a>'}<a href="#classes">ห้องเรียนของฉัน</a></div></div>`;}
   livebar();problem();
 }
 function livebar(){
@@ -13665,7 +14479,8 @@ function liveChanged(){
   clearTimeout(refreshTimeout);
   refreshTimeout=setTimeout(()=>{
     const route=ctx.parts[0];
-    if(route==='class'||route==='professor'||route==='debrief'||route==='live'||route==='home'||route==='progress'||(route==='data'&&ctx.parts[1]==='note')){
+    if(rooms.currentStore()!==store){onRoute();return}
+    if(route==='class'||route==='levels'||route==='professor'||route==='debrief'||route==='live'||route==='home'||route==='progress'||(route==='data'&&ctx.parts[1]==='note')){
       if(isTyping()){queued=true;return}
       if(route==='home'||route==='progress'||route==='data'){
         if(ctx.live.state.role!=='learner')return;
@@ -13692,6 +14507,7 @@ function routeStage(){
 function render(opts={}){
   const {top=false,focus=''}=opts;
   ctx.now=Date.now();queued=false;
+  if(rooms.currentStore()!==store){relink();ctx.parts=currentRoute()}
   const before=document.activeElement;
   const oldId=main.contains(before)?before?.id:'';
   const scroll=window.scrollY;
@@ -13739,6 +14555,7 @@ function dispatch(event){
 function onRoute(){
   const previous=ctx.parts;
   if(location.hash==='#main'){main.focus();return}
+  if(rooms.currentStore()!==store)relink();
   const next=currentRoute();
   if(['classes','join'].includes(previous[0])&&previous.join('/')!==next.join('/'))leaveClassPage(ctx);
   if(previous[0]==='pair'&&previous.join('/')!==next.join('/'))pairLeave(ctx);
@@ -13764,7 +14581,7 @@ window.addEventListener('storage',ev=>{
   if(result==='stale'){problem();return}
   if(result==='personal')snapshot=null;
   if(isTyping()){queued=true;announce('ข้อมูลจากอีกแท็บเปลี่ยนแล้ว ตรวจข้อมูลล่าสุดก่อนส่ง');return}
-  if(result==='faculty'&&!['professor','debrief','class'].includes(ctx.parts[0]))return;
+  if(result==='faculty'&&!['professor','debrief','class','levels','codes'].includes(ctx.parts[0]))return;
   render();
 });
 window.addEventListener('pagehide',()=>{leaveClassPage(ctx);pairLeave(ctx);debriefLeave(ctx);ctx.live.stop('',true)});
