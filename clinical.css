@@ -831,3 +831,11 @@ section>.lv-key{margin-top:.6rem}
 .map-target,.map-target label,.map-target select{max-width:100%;min-width:0}
 .map-target select{display:block;width:100%;text-overflow:ellipsis;margin-top:.5rem}
 .q-card .notice.warn{font-size:.94rem;line-height:1.6}
+
+.ai-mode,.ai-proof{padding:1rem;border-radius:1rem;background:#eaf6f3;color:#133b3a;overflow-wrap:anywhere}
+.ai-mode p,.ai-proof p{margin:.35rem 0 0;line-height:1.65}
+.ai-proof{border-left:4px solid #087d74;border-radius:.4rem;background:#f4f8f8}
+.ai-ok{font-size:.94rem}
+.ai-mode input,.ai-ok input{flex-shrink:0}
+.ai-mode{scroll-margin-top:6rem}
+#draft-preview .actions{flex-wrap:wrap}
