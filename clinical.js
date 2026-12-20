@@ -181,7 +181,7 @@ const { need, same, makeId, isClassId, line, prose, bytes, cleanClos, cleanQuest
 // Accounts and classrooms live in Firebase. The security rules decide who may read or write; this file only asks.
 // The admin address is compared as a digest, so the public file does not print it.
 const adminDigest='760c712a166989559eee29ef144b3ed07c5b30d67a3684fcc209380d008f747e';
-const lastKey='mos-cloud-open',subLists=['members','files','texts','items','exams','keys','tries','grades','results','feedback','presence'];
+const lastKey='mos-cloud-open',subLists=['members','files','texts','items','exams','keys','tries','grades','results','feedback','presence','access'];
 const draftMark='mos-exam|';
 async function digest(text){
   const data=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(String(text).trim().toLowerCase()));
@@ -201,7 +201,7 @@ const emptyCache=(rows,info)=>info.cached&&!rows.length&&!offline();
 
 // Live data of one open classroom. A teacher gets everything; a student only exams and their own work.
 function openRoom({db,me,id,teach,changed,fail}){
-  const base='classes/'+id,names=teach?['members','items','exams','files','tries','grades']:['exams','tries','grades'];
+  const base='classes/'+id,names=teach?['members','items','exams','files','tries','grades','access']:['exams','tries','grades'];
   const data={},stops=[],keys=new Map(),asking=new Set(),memo=new Map();
   let closed=false,version=0;
   const touch=()=>{version++;memo.clear();changed()};
@@ -283,7 +283,7 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
           .then(()=>{asking=''},error=>{asking='';phase='error';failed(error)});
         return;
       }
-      if(!person&&snap.pending)return;
+      if(!person&&(snap.pending||snap.cached&&!offline()))return;
       const before=person?.role;
       person=snap.data;
       if(before!==person.role)openRole();
@@ -314,7 +314,7 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
       const user=me;
       ownReady=false;ownStop?.();
       ownStop=db.list('classes',{where:['owner','==',me.uid]},(rows,info)=>{
-        if(me!==user||!teacherNow()||emptyCache(rows,info))return;
+        if(me!==user||!teacherNow()||info.cached&&!ownReady&&!offline()||emptyCache(rows,info))return;
         const seen=new Set();
         for(const row of rows){
           seen.add(row.id);
@@ -327,7 +327,7 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
             x.on=true;
             x.stop=db.list(`classes/${x.id}/members`,{where:['state','==','asked'],limit:200},(list,more)=>{
               if(emptyCache(list,more))return;
-              const before=x.asked,now=list.filter(m=>m.data).map(m=>m.id);
+              const before=x.asked,now=list.filter(m=>m.data?.joinCode).map(m=>m.id);
               if(before&&same(before,now))return;
               x.asked=now;x.memo=null;
               tell(before&&now.some(id=>!before.includes(id))?'asked':'',x.data.name);
@@ -379,9 +379,10 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
     x.stops.push(()=>stop?.());
     x.stops.push(db.watch(`classes/${x.id}/members/${me.uid}`,snap=>{
       if(!snap.data){if(!snap.cached)shut('gone');return}
+      if(snap.cached&&!offline()&&x.state==='loading')return;
       x.member=snap.data;x.memo=null;
-      const state=snap.data.state||'asked';
-      if(state==='in'&&!snap.pending)look();
+      const state=(snap.data.state||'asked')==='asked'&&!snap.data.joinCode?'code':snap.data.state;
+      if(state==='in'&&!snap.pending&&(!snap.cached||offline()))look();
       else if(state!=='in'){if(state==='asked')x.waited=true;shut(state)}
       tell();
     },()=>shut('gone')));
@@ -446,7 +447,7 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
     const fresh=!old||!same([...old.ids].sort(),[...ids].sort()),v=(old?.v||0)+(fresh?1:0);
     return [{type:'set',path:at('exams',clo),data:{open:true,v,ids,items,at:db.now()}},...(fresh?[{type:'set',path:at('keys',clo+'_'+v),data:{clo,v,items:key}}]:[])];
   }
-  const approved=clo=>here().itemsOf(clo).filter(q=>q.state==='ok');
+  const approved=clo=>here().itemsOf(clo).filter(q=>q.state==='ok'&&q.okAt&&!q.pending);
   function newQuestion(clo,content,more){
     const q=cleanQuestion(content),id='Q'+makeId(14);
     need(bytes(q)<60000,'ข้อนี้ยาวเกินไป');
@@ -471,7 +472,7 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
     return Promise.all(jobs);
   }
   return {
-    get phase(){return phase},get me(){return me},get person(){return person},get admin(){return admin},get role(){return person?.role||''},
+    get canAsk(){return typeof ai?.ask==='function'},get phase(){return phase},get me(){return me},get person(){return person},get admin(){return admin},get role(){return person?.role||''},
     get people(){return people},get lobby(){return lobby},
     get loaded(){return settled||=joinedReady&&ownReady&&![...joined.values()].some(x=>x.state==='loading')},
     get current(){return active?record(active):null},get selected(){return active},get room(){return room},get warning(){return problem},
@@ -493,17 +494,18 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
     ask:on=>send([{type:'update',path:'people/'+me.uid,data:{asked:on===true,askedAt:db.now()}}]),
 
     /* Student */
-    async request(target){
+    async request(target,input=''){
       online();
       need(isClassId(target?.id)&&target.owner!==me.uid);
       const path=`classes/${target.id}/members/${me.uid}`,before=await db.get(path).catch(error=>{throw Error(reason(error))});
       const entry={type:'set',path:`people/${me.uid}/classes/${target.id}`,data:{joined:db.now(),hidden:false,name:target.name,teacher:target.teacher}};
       const state=before.data&&(before.data.state||'asked');
       if(state==='no'||state==='off')throw Error(state==='no'?'อาจารย์ยังไม่รับคำขอของคุณ ติดต่ออาจารย์โดยตรง แล้วอาจารย์กดรับให้ได้ทันที':'อาจารย์นำบัญชีนี้ออกจากห้องแล้ว ติดต่ออาจารย์เพื่อขอกลับเข้าห้อง');
-      const old=joined.get(target.id);
-      if(old){old.stops.forEach(stop=>stop());joined.delete(target.id)}
-      try{await db.write([...(state?[]:[{type:'set',path,data:{name:line(person.name||me.name,80),email:me.email,state:'asked',asked:db.now()}}]),entry])}
-      catch(error){throw Error(String(error?.code).includes('permission-denied')?'ห้องนี้ปิดรับคำขอแล้ว':reason(error))}
+      const joinCode=String(input).toUpperCase().replace(/[\s-]/g,'');
+      need(/^[A-F0-9]{8}$/.test(joinCode),'กรอกรหัสห้อง 8 ตัวที่ได้จากอาจารย์');
+      if(state==='in'||state==='asked'&&before.data.joinCode){await db.write([entry]);return state}
+      try{await db.write([{type:'set',path,data:{name:line(person.name||me.name,80),email:me.email,state:'asked',joinCode,asked:db.now()}},entry])}
+      catch(error){throw Error(String(error?.code).includes('permission-denied')?'รหัสไม่ถูกต้องหรือห้องปิดรับคำขอแล้ว ตรวจรหัสล่าสุดกับอาจารย์':reason(error))}
       return state||'asked';
     },
     async leave(id){
@@ -516,6 +518,7 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
       need(room&&!room.teach);
       const exam=room.exam(clo),old=room.attempt(clo),rounds=old?.rounds||[];
       need(exam?.open,'อาจารย์ปิดข้อสอบชุดนี้แล้ว คำตอบยังเก็บไว้ในเครื่องนี้');
+      need(round.v===exam.v&&round.ask.length&&round.ask.every(id=>exam.ids.includes(id)),'ชุดข้อสอบเปลี่ยนแล้ว กรุณากลับไปเปิดชุดล่าสุด');
       need(rounds.length<ROUND_LIMIT,`ทำครบ ${ROUND_LIMIT} รอบแล้ว`);
       const clean={v:round.v,at:Date.now(),sec:Math.max(0,Math.min(86400,Math.round(round.sec)||0)),ask:round.ask,picks:round.picks};
       return send([{type:'set',path:at('tries',me.uid+'_'+clo),data:{uid:me.uid,clo,last:Math.max(old?.last||0,round.v),rounds:[...rounds,clean],at:db.now()}}]);
@@ -525,7 +528,7 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
     async createClass(input){
       need(teacherNow(),'บัญชีนี้ยังไม่ได้รับสิทธิ์อาจารย์');online();
       const id=makeId(20),now=Date.now(),data={owner:me.uid,...classFields(input),open:true,archived:false,created:now,updated:now};
-      await send([{type:'set',path:'classes/'+id,data},lobbyWrite(id,data)]);
+      await send([{type:'set',path:'classes/'+id,data},lobbyWrite(id,data),{type:'set',path:'classes/'+id+'/access/join',data:{code:makeId(8),at:db.now()}}]);
       for(let n=0;n<100&&!own.get(id)?.saved;n++)await new Promise(done=>setTimeout(done,50));
       return id;
     },
@@ -547,7 +550,17 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
       }
       await send([{type:'remove',path:'lobby/'+id},{type:'remove',path:'classes/'+id}]);
     },
-    decideMember(uid,state){here();need(['in','no','off'].includes(state));return send([{type:'update',path:at('members',uid),data:{state,answered:db.now()}}])},
+    issueCode(){
+      const r=here();online();need(r.ready);
+      const prev=r.get('access','join')?.code;
+      let code=makeId(8);while(code===prev)code=makeId(8);
+      return send([{type:'set',path:at('access','join'),data:{code,at:db.now()}}]);
+    },
+    decideMember(uid,state){
+      const m=here().get('members',uid);online();need(m&&['in','no','off'].includes(state));
+      need(state!=='in'||m.joinCode||m.verified===true,'ให้นักศึกษากรอกรหัสห้องก่อน');
+      return send([{type:'update',path:at('members',uid),data:{state,joinCode:db.gone(),verified:!!m.joinCode||m.verified===true||m.state==='in',answered:db.now()}}]);
+    },
     labelMember(uid,label){here();return send([{type:'update',path:at('members',uid),data:{label:line(label,40)}}])},
 
     /* Teacher: lesson files and questions */
@@ -578,7 +591,7 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
     },
     decideQuestions:decide,
     removeQuestion(id){const q=here().get('items',id);need(q&&!q.okAt);return send([{type:'remove',path:at('items',id)}])},
-    openExam(clo){const list=approved(clo);need(list.length,'อนุมัติข้อสอบอย่างน้อย 1 ข้อก่อนเปิด');return send(examWrites(clo,list))},
+    openExam(clo){need(!here().itemsOf(clo).some(q=>q.state==='ok'&&q.pending),'กำลังบันทึกข้อสอบ รอสักครู่แล้วกดเปิดอีกครั้ง');const list=approved(clo);need(list.length,'อนุมัติข้อสอบอย่างน้อย 1 ข้อก่อนเปิด');return send(examWrites(clo,list))},
     closeExam(clo){const old=here().exam(clo);need(old);return send([{type:'set',path:at('exams',clo),data:{open:false,v:old.v,ids:old.ids,items:[],at:db.now()}}])},
     mark(uid,clo,key,value){here();need([0,.5,1].includes(value));return send([{type:'merge',path:at('grades',uid+'_'+clo),data:{uid,clo,marks:{[key]:value},at:db.now()}}])},
     advise(uid,clo,note){here();return send([{type:'merge',path:at('grades',uid+'_'+clo),data:{uid,clo,note:prose(note,2000),at:db.now()}}])},
@@ -647,7 +660,7 @@ function gatePage(ctx){
       <div class="cl-door-art"><img src="./ward.webp" width="900" height="630" alt=""></div>
     </section>
     <section class="cl-ways" aria-label="หน้าสำหรับแต่ละบทบาท">
-      <div class="cl-way"><span class="cr-mark">${icon('book',28)}</span><div><h2>นักศึกษา</h2><p>เลือกห้องแล้วกดขอเข้าร่วม เมื่ออาจารย์อนุมัติก็เข้าไปทำข้อสอบได้เลย</p></div></div>
+      <div class="cl-way"><span class="cr-mark">${icon('book',28)}</span><div><h2>นักศึกษา</h2><p>เลือกห้อง กรอกรหัสจากอาจารย์ แล้วส่งคำขอ เมื่ออาจารย์อนุมัติจึงเข้าเรียนได้</p></div></div>
       <div class="cl-way cl-way-teacher"><span class="cr-mark">${icon('team',28)}</span><div><h2>อาจารย์</h2><p>เข้าสู่ระบบแล้วกดขอสิทธิ์ เมื่อผู้ดูแลอนุมัติ หน้าเว็บจะเปลี่ยนเป็นหน้าของอาจารย์ให้เอง</p></div></div>
     </section>
     <details class="cl-privacy" id="cl-privacy"><summary>ระบบเก็บข้อมูลอะไรบ้าง</summary>
@@ -679,14 +692,14 @@ function cloudBar(ctx,brand){
 const cloudFoot=ctx=>`<div class="wrap mos-foot"><div><strong>MasteryOS</strong>ใช้เพื่อการเรียนการสอน ข้อสอบทุกข้อผ่านการอนุมัติจากอาจารย์ของห้อง</div>${ctx.rooms.phase==='ready'?'<div class="actions"><a href="#classes">ห้องเรียนทั้งหมด</a><a href="#data">บัญชีและข้อมูลของฉัน</a></div>':''}</div>`;
 
 /* Classrooms */
-const stateWord={asked:['clock','รออาจารย์อนุมัติ'],no:['alert','อาจารย์ยังไม่รับคำขอ'],off:['lock','อาจารย์นำออกจากห้องแล้ว'],gone:['lock','ห้องนี้ไม่มีแล้ว'],loading:['clock','กำลังเปิดห้อง']};
+const stateWord={code:['lock','กรอกรหัสเพื่อส่งคำขอ'],asked:['clock','รออาจารย์อนุมัติ'],no:['alert','อาจารย์ยังไม่รับคำขอ'],off:['lock','อาจารย์นำออกจากห้องแล้ว'],gone:['lock','ห้องนี้ไม่มีแล้ว'],loading:['clock','กำลังเปิดห้อง']};
 function roomCard(c){
   const teach=c.role==='teacher';
   if(c.state!=='in'){
     const [glyph,word]=stateWord[c.state]||stateWord.gone,asked=c.state==='asked';
     return `<li class="cr-card ${asked?'cl-tone-2':'cl-tone-off'}"><div class="cr-stripe"><span>${icon(glyph,18)} ${word}</span></div><div class="cr-card-main"><div><h3>${esc(c.name)}</h3><p>${esc(c.teacher)}</p></div></div>
       <p class="cr-task-line">${asked?'เมื่ออาจารย์กดรับ ปุ่มเปิดห้องจะขึ้นที่นี่ ไม่ต้องโหลดใหม่':['no','off'].includes(c.state)?'ติดต่ออาจารย์ของห้อง อาจารย์กดรับให้ได้ทุกเมื่อ':''}</p>
-      <div class="cr-bottom"><button class="plain-link" data-act="cl-leave" data-id="${c.id}" aria-label="${asked?'ยกเลิกคำขอ':'เอาออกจากรายการ'} ${esc(c.name)}">${asked?'ยกเลิกคำขอ':'เอาออกจากรายการ'}</button></div></li>`;
+      <div class="cr-bottom">${c.state==='code'?`<a class="btn small" href="#join/${c.id}">กรอกรหัสห้อง</a>`:''}<button class="plain-link" data-act="cl-leave" data-id="${c.id}" aria-label="${asked?'ยกเลิกคำขอ':'เอาออกจากรายการ'} ${esc(c.name)}">${asked?'ยกเลิกคำขอ':'เอาออกจากรายการ'}</button></div></li>`;
   }
   return `<li class="cr-card cl-tone-${tone(c.id)}"><div class="cr-stripe"><span>${icon(teach?'team':'book',18)} ${teach?'ห้องที่ฉันสอน':'ห้องที่ฉันเรียน'}</span><small>${c.ended&&!teach?'จบห้องแล้ว':teach&&!c.open?'ปิดรับคำขอ':''}</small></div>
     <div class="cr-card-main"><div><h3>${esc(c.name)}</h3><p>${esc(c.teacher)}</p></div><span class="cr-picture" aria-hidden="true">${icon('notebook',34)}</span></div>
@@ -723,11 +736,11 @@ function hubPage(ctx){
   if(rooms.role==='teacher'){
     const own=shown.filter(c=>c.role==='teacher'),other=shown.filter(c=>c.role!=='teacher');
     return `<div class="wrap page cr-school cl-hub"><header class="cl-teach-head"><div><p class="eyeline">${icon('team',20)} หน้าของอาจารย์</p><h1>สวัสดี ${name}</h1><p>${rooms.askedTotal?`มีนักศึกษารออนุมัติเข้าห้อง ${rooms.askedTotal} คน`:own.length?'เลือกห้องเพื่อดู CLO ข้อสอบ และผลของนักศึกษา':'เริ่มจากไฟล์ CLO หนึ่งไฟล์ ระบบจะช่วยแยกหัวข้อให้'}</p></div><a class="btn blue" href="#classes/new">${icon('plus',18)} สร้างห้องเรียน</a></header>
-      ${cards('ห้องของฉัน',own)||`<section class="cl-steps"><img src="./rounds-guide.webp" alt="" width="220" height="220"><ol><li><b>ใส่ไฟล์ CLO</b><span>ระบบดึงรายการ CLO และหัวข้อมาให้ตรวจแก้</span></li><li><b>ใส่ไฟล์เรียนในแต่ละ CLO</b><span>AI ร่างข้อสอบจากเนื้อหาในไฟล์</span></li><li><b>อนุมัติข้อสอบทีละข้อ</b><span>นักศึกษาเห็นเฉพาะข้อที่คุณอนุมัติ</span></li></ol></section>`}
+      ${cards('ห้องของฉัน',own)||`<section class="cl-steps"><img src="./rounds-guide.webp" alt="" width="220" height="220"><ol><li><b>ใส่ไฟล์ CLO</b><span>ระบบดึงรายการ CLO และหัวข้อมาให้ตรวจแก้</span></li><li><b>ใส่ไฟล์เรียนในแต่ละ CLO</b><span>ระบบร่างข้อสอบพร้อมข้อความอ้างอิงจากไฟล์</span></li><li><b>อนุมัติข้อสอบทีละข้อ</b><span>นักศึกษาเห็นเฉพาะข้อที่คุณอนุมัติ</span></li></ol></section>`}
       ${cards('ห้องที่ฉันเข้าเรียน',other)}${manage(all.filter(c=>c.state==='in'))}</div>`;
   }
   const inside=shown.filter(c=>c.state==='in'),waits=shown.filter(c=>c.state!=='in');
-  return `<div class="wrap page cr-school cl-hub"><header class="cr-welcome"><div class="cr-intro"><h1>สวัสดี ${name}</h1><p class="cr-lead">${inside.length?'เลือกห้องแล้วไปต่อได้เลย':waits.some(c=>c.state==='asked')?'ส่งคำขอแล้ว รออาจารย์กดรับสักครู่':'เลือกห้องเรียนที่ต้องการ แล้วกดขอเข้าร่วม'}</p></div><div class="cr-cover"><img src="./ward.webp" alt="" width="900" height="630"></div></header>
+  return `<div class="wrap page cr-school cl-hub"><header class="cr-welcome"><div class="cr-intro"><h1>สวัสดี ${name}</h1><p class="cr-lead">${inside.length?'เลือกห้องแล้วไปต่อได้เลย':waits.some(c=>c.state==='asked')?'ส่งคำขอแล้ว รออาจารย์กดรับสักครู่':'เลือกห้อง แล้วกรอกรหัส 8 ตัวที่ได้จากอาจารย์'}</p></div><div class="cr-cover"><img src="./ward.webp" alt="" width="900" height="630"></div></header>
     ${cards('ห้องของฉัน',inside)}${cards('คำขอเข้าห้อง',waits)}
     <section><div class="cr-title"><h2>เลือกห้องเรียน</h2></div>${lobbyList(ctx)}</section>
     <div class="cr-shortcuts">${askCard(ctx)}</div>${manage(all.filter(c=>c.state==='in'))}</div>`;
@@ -735,12 +748,16 @@ function hubPage(ctx){
 function joinPage(ctx){
   const id=(ctx.parts[1]||'').toUpperCase(),{rooms}=ctx,mine=isClassId(id)?rooms.record(id):null,room=rooms.lobby?.find(c=>c.id===id),me=rooms.person;
   if(mine?.state==='in')return `<div class="wrap page stack cr-work">${backHub}<h1>${esc(mine.name)}</h1><p class="notice">${mine.role==='teacher'?'คุณเป็นอาจารย์ของห้องนี้':'คุณอยู่ในห้องนี้แล้ว'}</p><div><button class="btn" data-act="cl-open" data-id="${id}">เปิดห้อง ${icon('arrow',18)}</button></div></div>`;
-  if(mine&&mine.state!=='gone')return `<div class="wrap page cl-wait"><img src="./mentor.webp" alt="" width="190" height="190"><h1>${stateWord[mine.state]?.[1]}</h1><p><b>${esc(mine.name)}</b> · ${esc(mine.teacher)}</p><p>${mine.state==='asked'?'เปิดหน้านี้ไว้ได้เลย เมื่ออาจารย์กดรับ ปุ่มเปิดห้องจะขึ้นที่นี่':'ติดต่ออาจารย์ของห้องได้โดยตรง'}</p><a class="btn alt" href="#classes">กลับไปเลือกห้อง</a></div>`;
+  if(mine&&!['gone','code'].includes(mine.state))return `<div class="wrap page cl-wait"><img src="./mentor.webp" alt="" width="190" height="190"><h1>${stateWord[mine.state]?.[1]}</h1><p><b>${esc(mine.name)}</b> · ${esc(mine.teacher)}</p><p>${mine.state==='asked'?'เปิดหน้านี้ไว้ได้เลย เมื่ออาจารย์กดรับ ปุ่มเปิดห้องจะขึ้นที่นี่':'ติดต่ออาจารย์ของห้องได้โดยตรง'}</p><a class="btn alt" href="#classes">กลับไปเลือกห้อง</a></div>`;
   if(!rooms.lobby)return waitPage('กำลังค้นหาห้องเรียน',slowNote(ctx));
   if(!room)return `<div class="wrap page stack cr-work">${backHub}<h1>ห้องนี้ยังไม่เปิดรับ</h1><p>ลิงก์อาจไม่ครบ หรืออาจารย์ปิดรับคำขออยู่ ถามอาจารย์หรือเลือกห้องอื่นได้</p><div><a class="btn" href="#classes">ดูห้องที่เปิดรับ</a></div></div>`;
   return `<div class="wrap page stack cr-work">${backHub}<div class="cr-duo cr-preview"><div class="stack"><p class="eyeline">${icon('book')} ขอเข้าห้องเรียน</p><h1>${esc(room.name)}</h1><p>${esc(room.teacher)} · ${room.clos} CLO</p>${room.about?`<p class="keep-lines">${esc(room.about)}</p>`:''}
     <div class="cl-consent"><h2>อาจารย์ของห้องนี้จะเห็น</h2><ul><li>${icon('check',18)} <span>ชื่อและอีเมลของคุณ<small>${esc(me.name)} · ${esc(me.email)}</small></span></li><li>${icon('check',18)} <span>คำตอบและคะแนนข้อสอบที่คุณส่งในห้องนี้</span></li></ul></div>
-    <div class="actions"><button class="btn" id="cl-join" data-act="cl-request" data-id="${id}">ส่งคำขอเข้าห้อง ${icon('send',18)}</button><a href="#classes" class="btn alt">กลับ</a></div><p class="small muted">เข้าห้องได้หลังจากอาจารย์กดอนุมัติ</p></div>
+    <form class="stack" data-submit="cl-request" data-id="${id}">
+      <label for="join-code">รหัสห้องเรียน 8 ตัว<input id="join-code" class="join-code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" aria-describedby="join-tip join-error"></label>
+      <p id="join-tip" class="small muted">ขอรหัสจากอาจารย์ประจำห้อง ใช้ตัวเลข 0 ถึง 9 และตัวอักษร A ถึง F</p>
+      <p id="join-error" class="ac-error" role="alert"></p>
+      <div class="actions"><button class="btn" id="cl-join" type="submit">ส่งคำขอเข้าห้อง ${icon('send',18)}</button><a href="#classes" class="btn alt">กลับ</a></div><p class="small muted">การส่งคำขอยังไม่เปิดห้องให้เข้า ต้องรออาจารย์ประจำห้องอนุมัติก่อน</p></form></div>
     <img class="cr-mascot" src="./mentor.webp" alt=""></div></div>`;
 }
 
@@ -3223,7 +3240,8 @@ function formPage(ctx){
   if(form.step==='file')return `<div class="wrap page stack cr-work">${back}<p class="eyeline">${icon('target',20)} ${fresh?'สร้างห้องเรียน':esc(c.name)}</p><h1>ใส่ไฟล์ CLO</h1><p>ระบบจะแยก CLO และหัวข้อออกมาเป็นรายการ คุณตรวจแก้ได้ก่อนบันทึก</p>
     ${form.error?`<p class="notice warn" role="alert">${esc(form.error)}</p>`:''}
     ${dropZone({id:'clo-file',act:'t-clo-file',title:'ลากไฟล์ CLO มาวางที่นี่',text:'PDF, Word หรือ PowerPoint ไม่เกิน 20 MB',accept:'.pdf,.docx,.pptx,.txt'})}
-    <label class="tick"><input type="checkbox" id="clo-ai" data-change="t-clo-ai"${form.ai===false?'':' checked'}> ให้ AI ช่วยแยกรายการ (แม่นกว่า)</label>${aiNote}
+    <p class="small muted">ใช้ PDF ที่เลือกข้อความได้ ใส่รหัส CLO และคำอธิบายแยกบรรทัดเพื่อให้ตรวจพบได้ง่าย</p>
+    ${ctx.rooms.canAsk?`<label class="tick"><input type="checkbox" id="clo-ai" data-change="t-clo-ai"${form.ai?' checked':''}> ส่งไฟล์ให้ Gemini ช่วยแยกรายการ</label>${aiNote}`:''}
     <div><button class="plain-link" data-act="t-by-hand">${fresh?'พิมพ์ CLO เอง':'กลับไปแก้รายการเดิม'}</button></div></div>`;
   return `<div class="wrap page stack cr-work">${back}<h1>${fresh?'ตรวจ CLO ก่อนสร้างห้อง':'แก้ไขห้องและ CLO'}</h1>
     ${form.note?`<p class="notice">${esc(form.note)}</p>`:''}
@@ -3267,12 +3285,12 @@ function questionCard(room,clo,q,no){
   const tools=q.state==='draft'?`<button class="btn small" data-act="t-decide" data-to="ok" data-id="${q.id}" aria-label="อนุมัติข้อ ${no}">${icon('check',17)} อนุมัติ</button><a class="btn small alt" href="#clo/${clo}/edit/${q.id}" aria-label="แก้ไขข้อ ${no}">${icon('edit',16)} แก้ไข</a><button class="btn small alt" data-act="t-decide" data-to="no" data-id="${q.id}" aria-label="ไม่ใช้ข้อ ${no}">ไม่ใช้</button>`:
     q.state==='ok'?`<a class="btn small alt" href="#clo/${clo}/edit/${q.id}" aria-label="แก้ไขข้อ ${no}">${icon('edit',16)} แก้ไข</a><button class="btn small alt" data-act="t-decide" data-to="old" data-id="${q.id}" aria-label="ถอนข้อ ${no}">ถอนออกจากชุด</button>`:
     `<button class="btn small alt" data-act="t-decide" data-to="ok" data-id="${q.id}" aria-label="อนุมัติข้อ ${no}">${icon('check',17)} อนุมัติให้ใช้</button>${q.okAt?'':`<button class="plain-link danger" data-act="t-drop-question" data-id="${q.id}" aria-label="ลบข้อ ${no}">${icon('trash',16)} ลบ</button>`}`;
-  return `<li class="q-card" id="card-${q.id}"><p class="q-meta"><b>ข้อ ${no}</b> <span>${q.type==='mcq'?'ปรนัย':'อัตนัย'}</span> <span>${esc(depths[q.level]||'')}</span> <span>${q.made==='ai'?'AI ร่าง':'อาจารย์เขียน'}</span>${live?' <span class="on">อยู่ในชุดที่เปิด</span>':''}</p>
+  return `<li class="q-card" id="card-${q.id}"><p class="q-meta"><b>ข้อ ${no}</b> <span>${q.type==='mcq'?'ปรนัย':'อัตนัย'}</span> <span>${esc(depths[q.level]||'')}</span> <span>${q.made==='ai'?'AI ร่าง':q.made==='extract'?'ร่างจากไฟล์':'อาจารย์เขียน'}</span>${live?' <span class="on">อยู่ในชุดที่เปิด</span>':''}</p>
     ${from?`<p class="notice small">ฉบับแก้ไขของข้อที่อนุมัติแล้ว เมื่ออนุมัติข้อนี้จะแทนข้อเดิม</p>`:''}<h3 class="keep-lines">${esc(q.stem)}</h3>
     ${q.type==='mcq'?`<ul class="answer-options">${q.options.map((o,i)=>`<li class="${i===q.answer?'key':''}"><b>${letters[i]}</b><span class="keep-lines">${esc(o)}</span>${i===q.answer?'<small>คำตอบที่ถูก</small>':''}</li>`).join('')}</ul>`:`<div class="answer-text"><p><small>แนวคำตอบ</small><span class="keep-lines">${esc(q.answer)}</span></p></div>`}
     ${q.why?`<p class="keep-lines"><b>คำอธิบาย</b> ${esc(q.why)}</p>`:''}<p class="small muted">${[q.topic,q.ref].filter(Boolean).map(esc).join(' · ')}</p><div class="actions">${tools}</div></li>`;
 }
-const genOf=(ctx,clo)=>(ctx.state.gen??={})[ctx.rooms.selected+'|'+clo]??={count:10,mix:'mcq',level:'mix',note:'',off:[]};
+const genOf=(ctx,clo)=>(ctx.state.gen??={})[ctx.rooms.selected+'|'+clo]??={count:10,mix:'both',level:'mix',note:'',off:[],cloud:false};
 function cloPage(ctx){
   const [,id,tab,qid]=ctx.parts,{rooms}=ctx,c=rooms.current,room=rooms.room,clo=c.clos.find(x=>x.id===id);
   if(!clo)return `<div class="wrap page stack cr-work">${classLink}<h1>ไม่พบ CLO นี้</h1><p>รายการ CLO อาจถูกแก้ไขแล้ว</p></div>`;
@@ -3280,21 +3298,23 @@ function cloPage(ctx){
   const q=splitItems(room,id),files=room.filesOf(id),exam=room.exam(id),job=jobOf(ctx,id),gen=genOf(ctx,id),show=['wait','use','off'].includes(tab)?tab:q.wait.length||!q.use.length?'wait':'use';
   const inside=new Set(exam?.open?exam.ids:[]),fresh=q.use.filter(x=>!inside.has(x.id)).length,list=q[show];
   const option=(name,value,label,now)=>`<option value="${value}"${now===value?' selected':''}>${label}</option>`;
-  const words={wait:['รออนุมัติ','ยังไม่มีข้อสอบรอตรวจ ใส่ไฟล์เรียนแล้วให้ AI ร่าง หรือเขียนเองก็ได้'],use:['อนุมัติแล้ว','ยังไม่มีข้อที่อนุมัติ'],off:['ไม่ใช้','ไม่มีข้อที่พักไว้']};
+  const words={wait:['รออนุมัติ','ยังไม่มีข้อสอบรอตรวจ ให้ระบบร่างจากไฟล์เรียน หรือเขียนเองก็ได้'],use:['อนุมัติแล้ว','ยังไม่มีข้อที่อนุมัติ'],off:['ไม่ใช้','ไม่มีข้อที่พักไว้']};
   return `<div class="wrap page stack lv-page">${classLink}<header class="clo-head"><span class="clo-code">${esc(clo.code)}</span><h1>${esc(clo.title)}</h1>${clo.topics.length?`<details id="topics"><summary>${clo.topics.length} หัวข้อ</summary><ul>${clo.topics.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></details>`:''}</header>
     <section class="exam-control${exam?.open?' on':''}"><div><h2>${exam?.open?`เปิดสอบอยู่ ${exam.ids.length} ข้อ`:'ยังไม่เปิดให้นักศึกษาทำ'}</h2><p>${exam?.open?fresh?`มีข้อที่อนุมัติเพิ่มอีก ${fresh} ข้อ ยังไม่อยู่ในชุดนี้`:'นักศึกษาในห้องเห็นเฉพาะข้อที่อนุมัติแล้ว':q.use.length?`อนุมัติแล้ว ${q.use.length} ข้อ พร้อมเปิด`:'อนุมัติข้อสอบอย่างน้อย 1 ข้อก่อน'}</p></div>
       <div class="actions">${exam?.open?`${fresh?`<button class="btn" data-act="t-open" data-clo="${id}">เพิ่ม ${fresh} ข้อเข้าชุด</button>`:''}<button class="btn alt" data-act="t-close" data-clo="${id}">ปิดข้อสอบ</button>`:`<button class="btn" id="exam-open" data-act="t-open" data-clo="${id}"${q.use.length?'':' disabled'}>เปิดให้นักศึกษาทำ</button>`}</div></section>
+    <p class="small muted">ข้อความในไฟล์เรียนบันทึกใน Firebase สำหรับอาจารย์ของห้องนี้ ห้ามใช้ข้อมูลผู้ป่วยจริงหรือเอกสารลับ</p>
     <div class="clo-work"><section class="lv-block stack"><h2>1. ไฟล์ที่ใช้เรียน</h2>
-      ${job?.reading?working(job,'job-read'):dropZone({id:'lesson-file',act:'t-lesson',clo:id,title:'ลากไฟล์เรียนมาวาง',text:'PDF, PowerPoint หรือ Word ไฟล์ละไม่เกิน 20 MB',accept:'.pdf,.docx,.pptx,.txt',multiple:true})}
+      ${job?.reading?working(job,'job-read'):dropZone({id:'lesson-file',act:'t-lesson',clo:id,title:'ลากไฟล์เรียนมาวาง',text:'PDF, PowerPoint หรือ Word ไฟล์ละไม่เกิน 20 MB · ใช้ไฟล์ที่เลือกข้อความได้',accept:'.pdf,.docx,.pptx,.txt',multiple:true})}
       ${job?.fileError?`<p class="notice warn" role="alert">${esc(job.fileError)}</p>`:''}
       ${files.length?`<ul class="file-list">${files.map(f=>`<li><label class="tick"><input type="checkbox" id="use-${f.id}" data-change="t-use-file" data-clo="${id}" data-id="${f.id}"${gen.off.includes(f.id)?'':' checked'}><span><b>${esc(f.name)}</b><small>${f.pages} ${f.kind==='pptx'?'สไลด์':'หน้า'}${f.cut?' · ใช้เฉพาะช่วงต้นเพราะยาวมาก':''}${f.chars<20?ctx.pdfs.has(f.id)?' · ไฟล์ภาพสแกน':' · ภาพสแกน เลือกไฟล์นี้ใหม่ก่อนสร้างข้อสอบ':''}</small></span></label>
         <button class="plain-link danger" data-act="t-file-out" data-id="${f.id}" aria-label="ลบไฟล์ ${esc(f.name)}">${icon('trash',17)} ลบ</button></li>`).join('')}</ul>`:''}</section>
-    <section class="lv-block stack"><h2>2. ให้ AI ร่างข้อสอบ</h2>${job?.busy?working(job):`<form class="stack" data-submit="t-generate" data-clo="${id}"><div class="gen-grid">
+    <section class="lv-block stack"><h2>2. ร่างข้อสอบจากไฟล์</h2>${job?.busy?working(job):`<form class="stack" data-submit="t-generate" data-clo="${id}">${rooms.canAsk?`<label class="tick"><input type="checkbox" name="cloud" id="g-cloud" data-change="t-mode" data-clo="${id}"${gen.cloud?' checked':''}> ส่งไฟล์ที่เลือกให้ Gemini ร่างข้อสอบ</label>`:''}
+        <div class="gen-grid${gen.cloud?'':' local'}">
         <label>จำนวนข้อ<input type="number" name="count" id="g-count" min="1" max="20" value="${gen.count}" required></label>
         <label>รูปแบบ<select name="mix" id="g-mix">${option('mix','mcq','ปรนัย',gen.mix)}${option('mix','short','อัตนัยตอบสั้น',gen.mix)}${option('mix','both','ผสมกัน',gen.mix)}</select></label>
-        <label>ความยาก<select name="level" id="g-level">${option('level','mix','คละระดับ',gen.level)}${Object.entries(depths).map(([k,v])=>option('level',k,v,gen.level)).join('')}</select></label></div>
-        <label>เน้นเรื่องอะไรเป็นพิเศษ<input name="note" id="g-note" maxlength="300" value="${esc(gen.note)}" placeholder="ไม่บังคับ"></label>
-        ${job?.error?`<p class="notice warn" role="alert">${esc(job.error)}</p>`:''}<div class="actions"><button class="btn blue" id="g-go"${files.length?'':' disabled'}>${icon('spark',18)} ร่างข้อสอบ</button><a class="plain-link" href="#clo/${id}/edit/new">เขียนข้อสอบเอง</a></div>${files.length?'':'<p class="small muted">ใส่ไฟล์เรียนก่อน ปุ่มจะใช้ได้</p>'}</form>`}${aiNote}</section></div>
+        ${gen.cloud?`<label>ความยาก<select name="level"  id="g-level">${option('level','mix','คละระดับ',gen.level)}${Object.entries(depths).map(([k,v])=>option('level',k,v,gen.level)).join('')}</select></label>`:''}</div>
+        <label>คำสำคัญที่อยากเน้น<input name="note" id="g-note" maxlength="300" value="${esc(gen.note)}" placeholder="ไม่บังคับ"></label>
+        ${job?.error?`<p class="notice warn" role="alert">${esc(job.error)}</p>`:''}<div class="actions"><button class="btn blue" id="g-go"${files.length?'':' disabled'}>${icon('spark',18)} ร่างข้อสอบ</button><a class="plain-link" href="#clo/${id}/edit/new">เขียนข้อสอบเอง</a></div>${files.length?'':'<p class="small muted">ใส่ไฟล์เรียนก่อน ปุ่มจะใช้ได้</p>'}</form>`}${gen.cloud?aiNote:'<p class="small muted">ระบบดึงนิยามและคำสำคัญจากไฟล์ที่เลือกเพื่อร่างข้อสอบระดับจำและเข้าใจ จำนวนข้อขึ้นกับเนื้อหา ควรตรวจตัวเลือกและเฉลยกับข้อความอ้างอิงทุกครั้ง</p>'}</section></div>
     <section class="stack"><h2 id="q-list">3. ตรวจและอนุมัติทีละข้อ</h2><nav class="lv-tabs" aria-label="สถานะข้อสอบ">${Object.entries(words).map(([k,[w]])=>`<a href="#clo/${id}/${k}"${k===show?' aria-current="page"':''}>${w} ${q[k].length}</a>`).join('')}</nav>
       ${show==='use'&&q.use.length>EXAM_LIMIT?`<p class="notice warn">หนึ่งชุดใส่ได้ ${EXAM_LIMIT} ข้อ ถอนบางข้อก่อนเปิดสอบ</p>`:''}
       ${list.length?`<ol class="q-list">${list.map((x,i)=>questionCard(room,id,x,i+1)).join('')}</ol>`:`<p class="muted">${words[show][1]}</p>`}</section></div>`;
@@ -3318,16 +3338,23 @@ function questionForm(ctx,clo,qid){
 }
 
 function membersPage(ctx){
-  const {rooms}=ctx,c=rooms.current,room=rooms.room,all=room.list('members').sort((a,b)=>(a.asked||0)-(b.asked||0)),pick=s=>all.filter(m=>(m.state||'asked')===s),asked=pick('asked'),here=pick('in').sort((a,b)=>a.name.localeCompare(b.name,'th')),out=[...pick('no'),...pick('off')],link=inviteLink(c.id);
+  const {rooms}=ctx,c=rooms.current,room=rooms.room,all=room.list('members').sort((a,b)=>(a.asked||0)-(b.asked||0)),pick=s=>all.filter(m=>(m.state||'asked')===s),asked=pick('asked').filter(m=>m.joinCode&&!m.pending),legacy=pick('asked').filter(m=>!m.joinCode),access=room.get('access','join'),here=pick('in').sort((a,b)=>a.name.localeCompare(b.name,'th')),out=[...pick('no'),...pick('off')],link=inviteLink(c.id);
   const who=(m,text)=>`<div class="cl-person">${face(m.name,m.id)}<span><b>${esc(m.name)}</b><small>${esc(m.email)}</small><small>${text}</small></span></div>`;
   return `<div class="wrap page stack lv-page cl-members"><div class="lv-head"><div><p class="eyeline">${icon('user',20)} สมาชิก</p><h1>${asked.length?`รออนุมัติ ${asked.length} คน`:here.length?`${here.length} คนในห้อง`:'เชิญนักศึกษาเข้าห้อง'}</h1></div></div>
+    <section class="lv-block stack invite-code"><h2>รหัสเข้าห้องเรียน</h2>
+      ${access&&!access.pending?`<div class="actions"><output id="room-code" class="join-code">${esc(access.code)}</output>
+        <button class="btn small alt" data-act="cl-copy-text" data-text="${esc(access.code)}">${icon('clipboard',16)} คัดลอกรหัส</button></div>
+        <p>ส่งรหัสนี้ให้นักศึกษาแยกจากลิงก์หรือ QR ทุกคนต้องกรอกรหัสแล้วรอคุณอนุมัติ</p>
+        <details><summary>เปลี่ยนรหัสห้อง</summary><p>รหัสเดิมจะใช้ส่งคำขอใหม่ไม่ได้ สมาชิกและคำขอที่ส่งแล้วจะยังอยู่</p><button class="btn small alt" data-act="t-code">ยืนยันเปลี่ยนรหัส</button></details>`:access?'<p role="status">กำลังบันทึกรหัส</p>':'<p>สร้างรหัสสำหรับห้องเดิมก่อนรับคำขอใหม่</p><div><button class="btn small blue" data-act="t-code">สร้างรหัสห้อง</button></div>'}
+      ${legacy.length?`<p class="notice">มีคำขอเดิม ${legacy.length} คนที่ยังไม่ได้กรอกรหัส ให้นักศึกษากรอกรหัสที่หน้าเลือกห้องก่อนจึงจะอนุมัติได้</p>`:''}
+    </section>
     ${asked.length?`<section class="lv-block stack ask-box"><h2>ขอเข้าห้อง</h2><ul class="cl-people">${asked.map(m=>`<li>${who(m,'ส่งคำขอ '+when(m.asked,true))}<div class="actions"><button class="btn small" data-act="t-member" data-to="in" data-uid="${esc(m.id)}" aria-label="อนุมัติ ${esc(m.name)}">${icon('check',17)} อนุมัติ</button><button class="btn small alt" data-act="t-member" data-to="no" data-uid="${esc(m.id)}" aria-label="ไม่รับ ${esc(m.name)}">ไม่รับ</button></div></li>`).join('')}</ul></section>`:''}
     <section class="lv-block stack"><div class="lv-head"><h2>นักศึกษาในห้อง <span>${here.length}</span></h2>${here.length?`<button class="btn small alt" data-act="t-members-csv">${icon('download',17)} รายชื่อ CSV</button>`:''}</div>
       ${here.length?`<ul class="ac-seats">${here.map(m=>{const uid=esc(m.id),done=c.clos.filter(x=>room.attempt(x.id,m.id)).length;return `<li class="ac-seat cl-seat">${who(m,`ทำแล้ว ${done} จาก ${c.clos.length} CLO`)}<label class="ac-label">รหัสนักศึกษาหรือกลุ่ม<input id="label-${uid}" data-change="t-label" data-uid="${uid}" maxlength="40" value="${esc(m.label||'')}" placeholder="ไม่บังคับ"></label>
         <div class="ac-seat-tools actions"><a href="#person/${uid}" aria-label="ดูผล ${esc(m.name)}">ดูผล</a><details class="ac-remove" id="out-${uid}"><summary aria-label="นำออก ${esc(m.name)}">นำออก</summary><button class="btn small alt" data-act="t-member" data-to="off" data-uid="${uid}">ยืนยันนำออก</button></details></div></li>`;}).join('')}</ul>`:'<p class="muted">ยังไม่มีสมาชิก เมื่อคุณกดอนุมัติ ชื่อจะขึ้นที่นี่</p>'}</section>
-    <section class="lv-block cl-invite"><div class="stack"><h2>เชิญนักศึกษา</h2><p>${c.open?'นักศึกษาเลือกห้องนี้จากหน้าเว็บ เปิดลิงก์ หรือสแกนคิวอาร์ก็ได้ ทุกคนต้องรอคุณอนุมัติ':'<b>ตอนนี้ปิดรับคำขอใหม่</b> สมาชิกเดิมใช้งานได้ตามปกติ'}</p><label>ลิงก์เชิญ<input id="cl-link" readonly value="${esc(link)}"></label>
+    <section class="lv-block cl-invite"><div class="stack"><h2>เชิญนักศึกษา</h2><p>${c.open?'นักศึกษาเลือกห้องนี้จากหน้าเว็บ เปิดลิงก์ หรือสแกนคิวอาร์ก็ได้ รหัสห้องไม่ได้อยู่ในลิงก์หรือคิวอาร์':'<b>ตอนนี้ปิดรับคำขอใหม่</b> สมาชิกเดิมใช้งานได้ตามปกติ'}</p><label>ลิงก์เชิญ<input id="cl-link" readonly value="${esc(link)}"></label>
       <div class="actions"><button class="btn" data-act="cl-copy" data-from="cl-link">${icon('clipboard',18)} คัดลอกลิงก์</button><button class="btn alt" data-act="t-door" data-on="${c.open?'':'1'}">${c.open?'ปิดรับคำขอ':'เปิดรับคำขอ'}</button></div></div><div class="cl-qr">${classroomQr(link,'cl-qr')}</div></section>
-    ${out.length?`<details class="cl-manage" id="cl-out"><summary>ไม่รับหรือนำออกแล้ว ${out.length} คน</summary><ul>${out.map(m=>`<li><span><b>${esc(m.name)}</b><small>${esc(m.email)} · ${m.state==='no'?'ไม่รับคำขอ':'นำออกจากห้อง'}</small></span><button class="plain-link" data-act="t-member" data-to="in" data-uid="${esc(m.id)}" aria-label="รับเข้าห้อง ${esc(m.name)}">รับเข้าห้อง</button></li>`).join('')}</ul></details>`:''}</div>`;
+    ${out.length?`<details class="cl-manage" id="cl-out"><summary>ไม่รับหรือนำออกแล้ว ${out.length} คน</summary><ul>${out.map(m=>`<li><span><b>${esc(m.name)}</b><small>${esc(m.email)} · ${m.state==='no'?'ไม่รับคำขอ':'นำออกจากห้อง'}</small></span>${m.verified?`<button class="plain-link" data-act="t-member" data-to="in" data-uid="${esc(m.id)}" aria-label="รับเข้าห้อง ${esc(m.name)}">รับเข้าห้อง</button>`:'<span>ยังไม่เคยยืนยันรหัส</span>'}</li>`).join('')}</ul></details>`:''}</div>`;
 }
 
 const learnersOf=room=>room.list('members').filter(m=>m.state==='in').sort((a,b)=>(a.label||'').localeCompare(b.label||'','th',{numeric:true})||a.name.localeCompare(b.name,'th'));
@@ -3475,8 +3502,138 @@ function outlineByRule(text){
 
 return { pagesText, outlineRequest, outlineFrom, questionRequest, questionsFrom, outlineByRule };
 })();
-// reader.js
+// lesson.js
 const part11 = (()=>{
+const { cleanQuestion, shuffled, line } = part3;
+
+// Extractive question writing. All correct answers and alternatives come from the
+// selected lesson files. Source lines and page numbers stay with each draft.
+const key=s=>s.normalize('NFC').toLowerCase().replace(/[\s\p{P}\u200b]+/gu,'');
+const clean=s=>s.replace(/[\u200b\u00ad]/g,'').replace(/\s+/g,' ').replace(/^\s*(?:[•●◦▪■►*-]\s*|\(?\d+[.)]\s+)/,'').trim();
+const ignored=new Set('และ หรือ ของ จาก แบบ เป็น อย่าง เช่น กับ โดย ตาม มีการ การ ความ ที่ เพื่อ สำหรับ อาจ ซึ่ง ต้อง ด้วย เมื่อ ทำให้ ทั่วไป ได้แก่ สามารถ ข้อ ผ่าน จากนั้น ยัง จึง เพราะ นี้ นั้น เมื่อใด ใน มี ให้ จะ หรือ ถูก ไม่ ภายใต้ อธิบาย วิเคราะห์ บอก ระบุ เข้าใจ เลือก การเรียนรู้ ได้ คือ วิธี หลักการ ขั้นตอน ใช้ บทเรียน ต้องการ สรุป เนื้อหา อย่างไร อะไร all this that may the for and are has from with can should have into what also not when will which more where but these then was how about such than their under like each some its our between explain describe discuss'.split(' '));
+const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter('th',{granularity:'word'}):null;
+function words(s){
+  const parts=segmenter?[...segmenter.segment(s)].filter(p=>p.isWordLike).map(p=>p.segment):s.match(/[\p{L}\p{M}0-9-]+/gu)||[];
+  return parts.filter(w=>w.length>=3&&w.length<=48&&!ignored.has(w.toLowerCase())&&/\p{L}/u.test(w)&&!/^CLO\d*/i.test(w));
+}
+const terms=s=>new Set(words(s).map(key));
+const related=(a,b)=>{let total=0;for(const k of a)if(b.has(k))total++;return total};
+const fact=/^(.{2,80}?)(\s*(?:หมายถึง|ประกอบด้วย|มีหน้าที่|ทำหน้าที่|มีบทบาท|มีสาเหตุจาก|เกิดจาก|ส่งผลให้|ทำให้เกิด|ทำให้|นำไปสู่|ส่งผลต่อ|อยู่ที่|พบใน|แบ่งเป็น|ได้แก่|ใช้สำหรับ|ใช้เพื่อ|คือ|เป็น|[:：=|→]|\s+[–—-]\s+|\s+(?:refers to|means|is defined as|is caused by|is used for|consists of|causes|leads to|includes|are|is)\s+)\s*)(.{4,310})$/iu;
+const skip=/^(?:https?:|www\.|doi:|copyright|เอกสารอ้างอิง|บรรณานุกรม|วัตถุประสงค์|จุดประสงค์|ชื่อวิชา|รายวิชา|อาจารย์|ผู้สอน|ผลลัพธ์การเรียนรู้|CLO\s*\d|บทที่\s*\d|สไลด์ที่|page\s*\d|chapter\s*\d|references\b|learning outcomes?\b|course\b)/iu;
+function rows(files){
+  const out=[],seen=new Set();
+  for(const file of files){
+    let page=1;
+    const parts=file.text.replace(/\r\n?/g,'\n').split(/\n|[\u2022\u25cf]|(?<=[.!?])\s+(?=[A-Zก-ฮ])|[;；]\s+/u);
+    for(let i=0;i<parts.length&&out.length<3600;i++){
+      let s=clean(parts[i]);
+      const marker=s.match(/^\[หน้า (\d+)\]$/);
+      if(marker){page=Number(marker[1]);continue}
+      if(!s||skip.test(s)||s.includes('@')||s.includes('://')||s.includes('�'))continue;
+      if(/(?:[:：]|หมายถึง|ได้แก่|คือ|ประกอบด้วย|หน้าที่|เกิดจาก|\bis|\bare)$/i.test(s)&&parts[i+1]&&!parts[i+1].startsWith('[หน้า '))s+=' '+clean(parts[++i]);
+      if(s.length<12||s.length>420||/[?？]$/.test(s)||seen.has(key(s))||!/[\p{L}]{2}/u.test(s))continue;
+      seen.add(key(s));
+      const m=s.match(fact),tokens=words(s);
+      if(!m&&tokens.length<3)continue;
+      const subject=m?.[1].trim()||'',verb=m?.[2].trim().toLowerCase()||'',value=m?.[3].trim().replace(/\.$/,'')||'';
+      const structured=!!(subject&&value&&/\p{L}/u.test(subject)&&!ignored.has(subject.toLowerCase())&&!/^(?:ซึ่ง|เนื่องจาก|หาก|เพื่อ|เมื่อ|ถ้า|ดังนั้น|โดย|และ|หรือ|if |when )/i.test(subject)&&!key(value).includes(key(subject)));
+      const unit=file.kind==='pptx'?'สไลด์':file.kind==='pdf'?'หน้า':'';
+      out.push({s,subject:structured?subject:'',verb,value,tokens,terms:new Set(tokens.map(key)),ref:line(file.name,158)+(unit?' '+unit+' '+page:'')});
+    }
+  }
+  return out;
+}
+function ask(r){
+  const x='“'+r.subject+'”',v=r.verb;
+  if(/หน้าที่|บทบาท/.test(v))return x+' มีหน้าที่อะไร';
+  if(/เกิดจาก|สาเหตุจาก|caused by/.test(v))return 'อะไรเป็นสาเหตุของ '+x;
+  if(/ทำให้|ส่งผลให้|นำไปสู่|causes|leads to/.test(v))return x+' ส่งผลให้เกิดอะไรขึ้น';
+  if(/ประกอบด้วย|ได้แก่|แบ่งเป็น|consists|includes/.test(v))return x+' มีองค์ประกอบหรือประเภทใดบ้าง';
+  if(/ใช้สำหรับ|ใช้เพื่อ|used for/.test(v))return x+' ใช้เพื่ออะไร';
+  if(/พบใน|อยู่ที่/.test(v))return 'พบ '+x+' ได้ที่ใด';
+  if(v==='ส่งผลต่อ')return x+' ส่งผลต่อสิ่งใด';
+  return 'จงอธิบายความหมายของ '+x;
+}
+function blank(r,word){
+  const context=r.s.split(word).join('_____');
+  return 'คำใดเติมในช่องว่างได้ถูกต้อง\n“'+context+'”';
+}
+function options(r,answer,pool){
+  const seen=new Set([key(answer)]),list=[answer],sentence=key(r.s);
+  for(const w of pool){
+    const k=key(w);
+    if(!k||seen.has(k)||sentence.includes(k)||k.includes(key(answer))||list.some(o=>key(o).includes(k)))continue;
+    if(/[\u0e00-\u0e7f]/u.test(w)!==/[\u0e00-\u0e7f]/u.test(answer))continue;
+    if(w.length>Math.max(16,answer.length*3)||w.length<answer.length/4)continue;
+    seen.add(k);list.push(w);
+    if(list.length===4)break;
+  }
+  return list;
+}
+function stemFor(r){
+  if(/หมายถึง|คือ|เป็น|means|defined as|refers to|^is$|^are$/.test(r.verb))return 'คำอธิบายต่อไปนี้ตรงกับข้อใด\n“'+r.value+'”';
+  if(/[:：=|→–—-]/.test(r.verb))return 'ข้อใดตรงกับข้อความนี้\n“'+r.value+'”';
+  return blank(r,r.subject);
+}
+function lessonDrafts({clo,files,count=10,mix='both',note='',have=[],random}){
+  const corpus=rows(files),focus=terms(note),topics=clo.topics.map(t=>[t,terms(t)]),goal=terms(clo.title+' '+clo.topics.join(' '));
+  const frequencies=new Map(),surface=new Map(),used=new Set(have.map(key)),out=[];
+  for(const r of corpus){
+    for(const t of r.terms)frequencies.set(t,(frequencies.get(t)||0)+1);
+    for(const t of r.tokens)if(!surface.has(key(t)))surface.set(key(t),t);
+    let score=0;
+    r.topic='';
+    for(const [topic,set] of topics){
+      const n=related(r.terms,set);
+      if(n>score){score=n;r.topic=topic}
+    }
+    r.rank=related(r.terms,focus)*25+related(r.terms,goal)*4+score*3+(r.subject?5:0)+(r.s.length>=24&&r.s.length<=210?1:0);
+  }
+  corpus.sort((a,b)=>b.rank-a.rank);
+  const subjects=[...new Set(corpus.map(r=>r.subject).filter(Boolean))].slice(0,180);
+  const pool=[...surface.values()].sort((a,b)=>frequencies.get(key(b))-frequencies.get(key(a))).slice(0,180);
+  const limit=Math.min(20,Math.max(1,Math.floor(count))),picked=new Set();
+  for(const r of corpus){
+    if(out.length>=limit)break;
+    const preferShort=mix==='short'||mix==='both'&&(out.length%4===2||limit===2&&out.length===1);
+    const candidates=r.tokens.filter(w=>r.s.split(w).length===2).sort((a,b)=>{
+      const weight=w=>(goal.has(key(w))?8:0)+(focus.has(key(w))?10:0)+Math.log(1+frequencies.get(key(w)))+Math.min(12,w.length)*.18;
+      return weight(b)-weight(a);
+    });
+    const term=r.subject||candidates[0];
+    if(!term||picked.has(key(term)))continue;
+    if(mix==='both'&&r.subject&&(used.has(key(ask(r)))||used.has(key(stemFor(r)))))continue;
+    let opts=preferShort?[]:options(r,term,r.subject?subjects:pool);
+    let stem=r.subject?stemFor(r):blank(r,term),answer=term;
+    if(opts.length<3){
+      if(!preferShort&&r.subject){
+        const distractors=corpus.filter(x=>x.subject&&x.subject!==r.subject&&(x.verb===r.verb||x.verb==='คือ'&&r.verb==='หมายถึง')).slice(0,120).map(x=>x.value);
+        const vals=options(r,r.value,distractors);
+        if(vals.length>=3){opts=vals;stem=ask(r).replace('จงอธิบายความหมายของ','ข้อใดอธิบายได้ตรงกับ');answer=r.value}
+      }
+      if(!preferShort&&opts.length<3){
+        const w=candidates.find(x=>key(x)!==key(r.subject)&&x.length>=4);
+        if(w){const vals=options(r,w,pool);if(vals.length>=3){opts=vals;stem=blank(r,w);answer=w}}
+      }
+      if(opts.length<3){
+        if(mix==='mcq')continue;
+        opts=[];
+        if(r.subject){stem=ask(r);answer=r.value}
+        else stem=stem.replace('คำใดเติมในช่องว่างได้ถูกต้อง','เติมคำสำคัญในช่องว่าง');
+      }
+    }
+    if(used.has(key(stem)))continue;
+    const topic=r.topic&&!key(r.topic).includes(key(answer))?r.topic:'';
+    const question=cleanQuestion({type:opts.length?'mcq':'short',stem,options:opts,answer:opts.length?0:answer,why:'ข้อความอ้างอิงจากบทเรียน\n'+r.s,ref:r.ref,topic,level:'easy'});
+    out.push(shuffled(question,random));used.add(key(stem));picked.add(key(term));
+  }
+  return out;
+}
+
+return { lessonDrafts };
+})();
+// reader.js
+const part12 = (()=>{
 const { need, prose } = part3;
 
 // Reads PDF, PPTX, DOCX and text files in this browser. Nothing is uploaded from here.
@@ -3632,7 +3789,7 @@ async function readFile(file){
   let room=TEXT_LIMIT,cut=false;
   pages=pages.map(text=>{const part=prose(text,room);if(part.length<prose(text,TEXT_LIMIT+1).length)cut=true;room-=part.length;return part});
   const chars=pages.reduce((n,t)=>n+t.replace(/\s/g,'').length,0),data=kind==='pdf'&&raw.length<=PDF_INLINE?base64(raw):'';
-  need(chars>=20||data,kind==='pdf'?'PDF นี้เป็นภาพสแกนและใหญ่เกินกว่าที่ AI จะอ่านได้ ใช้ไฟล์ไม่เกิน 13 MB':'ไม่พบข้อความในไฟล์นี้');
+  need(chars>=20||data,kind==='pdf'?'PDF นี้ไม่มีข้อความที่อ่านได้ ใช้ PDF ที่เลือกข้อความได้':'ไม่พบข้อความในไฟล์นี้');
   return {name,kind,pages,chars,cut,data};
 }
 
@@ -3644,9 +3801,11 @@ const { when } = part1;
 const { need, line, csv, average, standOf, roundSheet } = part3;
 const { reason } = part2;
 const { pagesText, outlineRequest, outlineFrom, outlineByRule, questionRequest, questionsFrom } = part10;
-const { readFile } = part11;
+const { lessonDrafts } = part11;
+const { readFile } = part12;
 const { readDraft, saveDraft, fitDraft, answered } = part5;
 const { jobOf, genOf, learnersOf } = part6;
+
 
 
 
@@ -3717,7 +3876,20 @@ function accountAction(ctx,act,node){
     if(c.role==='teacher'&&on&&ctx.parts[0]!=='classes')ctx.go('classes');
   }
   else if(act==='cl-leave')run(ctx,node,()=>rooms.leave(d.id));
-  else if(act==='cl-request')run(ctx,node,()=>{const room=rooms.lobby.find(c=>c.id===d.id);need(room,'ห้องนี้ปิดรับคำขอแล้ว');return rooms.request(room)},'ส่งคำขอแล้ว รออาจารย์อนุมัติ');
+  else if(act==='cl-request'){
+    const submit=node.querySelector('button'),error=node.querySelector('#join-error'),field=node.elements.code;
+    if(submit.disabled)return true;
+    const target=rooms.lobby?.find(c=>c.id===d.id);
+    if(!target){error.textContent='ห้องนี้ปิดรับคำขอแล้ว';return true}
+    submit.disabled=true;error.textContent='';
+    rooms.request(target,field.value).then(state=>{
+      field.value='';ctx.render();ctx.say(state==='in'?'คุณอยู่ในห้องนี้แล้ว':'ส่งคำขอแล้ว รออาจารย์ประจำห้องอนุมัติ');
+    },e=>{
+      submit.disabled=false;
+      const msg=e.message||reason(e);
+      if(node.isConnected){error.textContent=msg;field.focus();field.select()}else ctx.say(msg);
+    });
+  }
   else if(act==='cl-export')exportMine(ctx);
   else if(act==='cl-name')run(ctx,node.querySelector('button'),()=>rooms.rename(node.elements.name.value),'บันทึกชื่อแล้ว');
   else if(act==='cl-people-q'){ctx.state.peopleQuery=node.value;filter(node.value)}
@@ -3746,14 +3918,16 @@ async function readOutline(ctx,file){
   Object.assign(form,{busy:'กำลังเปิดไฟล์',error:''});ctx.render({top:true});
   try{
     const read=await readFile(file),text=pagesText(read.pages);
+    need(read.chars>=20||form.ai&&ctx.rooms.canAsk,'PDF นี้ไม่มีข้อความที่อ่านได้ ใช้ PDF ที่เลือกข้อความได้ หรือกดพิมพ์ CLO เอง');
     let found=null,note='';
-    if(form.ai!==false){
+    if(form.ai&&ctx.rooms.canAsk){
       form.busy='AI กำลังแยก CLO และหัวข้อ';if(live())ctx.render();
       try{found=outlineFrom(await ctx.rooms.askAi(outlineRequest({name:read.name,data:read.data,text})))}
       catch(error){note=(error.message||reason(error))+' จึงแยกรายการจากข้อความในไฟล์แทน ตรวจให้ครบก่อนบันทึก'}
     }
     if(!found?.clos.length){const plain=outlineByRule(text);if(plain.clos.length||!found)found=plain}
     if(!live())return;
+    if(!found.clos.length&&form.clos.length){form.busy='';form.error='ไม่พบ CLO ในไฟล์ใหม่ รายการเดิมยังอยู่';ctx.render();return}
     Object.assign(form,{busy:'',step:'edit',source:read.name,name:form.name||found.course,clos:keepIds(found.clos,form.clos)});
     form.note=found.clos.length?[note,`พบ ${found.clos.length} CLO ตรวจข้อความให้ตรงกับเอกสารก่อนบันทึก`].filter(Boolean).join(' '):note||'ไม่พบ CLO ในไฟล์นี้ พิมพ์เพิ่มเองได้ด้านล่าง';
     if(!form.clos.length)form.clos=[{id:'',code:'CLO1',title:'',topics:[]}];
@@ -3783,11 +3957,12 @@ async function addLessons(ctx,clo,files){
     try{
       const read=await readFile(file);
       need(rooms.selected===cid,'สลับห้องก่อนอ่านไฟล์เสร็จ ใส่ไฟล์อีกครั้ง');
+      need(read.chars>=20||rooms.canAsk,'ไม่พบข้อความที่อ่านได้ ใช้ PDF ที่เลือกข้อความได้ หรือแปลงภาพเป็นข้อความก่อน');
       // The same scanned file chosen again replaces the copy that lost its pages after a reload.
       const same=rooms.room.filesOf(clo).find(f=>f.name===line(read.name,160));
       const id=await rooms.addFile(clo,read,pagesText(read.pages));
       if(read.data)ctx.pdfs.set(id,read.data);
-      if(same){ctx.pdfs.delete(same.id);await rooms.removeFile(same.id)}
+      if(same&&rooms.selected===cid){ctx.pdfs.delete(same.id);await rooms.removeFile(same.id)}
     }catch(error){errors.push(`${file.name}: ${error?.message||reason(error)}`)}
   }
   if(files.length>10)errors.push('ใส่ได้ครั้งละ 10 ไฟล์ ไฟล์ที่เหลือใส่เพิ่มได้อีกครั้ง');
@@ -3797,7 +3972,7 @@ async function addLessons(ctx,clo,files){
 async function generate(ctx,node){
   const {rooms}=ctx,id=node.dataset.clo,gen=genOf(ctx,id),f=node.elements,cid=rooms.selected,key=cid+'|'+id,room=rooms.room,clo=rooms.current.clos.find(x=>x.id===id),course=rooms.current.name;
   if(jobOf(ctx,id)?.busy)return;
-  Object.assign(gen,{count:Math.max(1,Math.min(20,Math.round(+f.count.value)||10)),mix:f.mix.value,level:f.level.value,note:line(f.note.value,300)});
+  Object.assign(gen,{count:Math.max(1,Math.min(20,Math.round(+f.count.value)||10)),mix:f.mix.value,cloud:rooms.canAsk&&!!f.cloud?.checked,level:f.level?.value||'mix',note:line(f.note.value,300)});
   const job={busy:true,text:'กำลังเตรียมไฟล์',note:'ทำงานต่อหน้าอื่นได้ แต่อย่าปิดแท็บนี้'};
   ctx.jobs.set(key,job);ctx.render();
   try{
@@ -3805,19 +3980,22 @@ async function generate(ctx,node){
     need(chosen.length,'เลือกไฟล์เรียนอย่างน้อย 1 ไฟล์');
     for(const x of chosen){
       const data=ctx.pdfs.get(x.id);
-      if(data&&total+data.length<=INLINE_TOTAL){total+=data.length;files.push({name:x.name,data});continue}
-      need(x.chars>=20,`${x.name} เป็นภาพสแกน ลากไฟล์นี้มาวางใหม่อีกครั้งก่อนร่างข้อสอบ`);
-      files.push({name:x.name,text:await rooms.fileText(x.id)});
+      if(gen.cloud&&data&&total+data.length<=INLINE_TOTAL){total+=data.length;files.push({name:x.name,data});continue}
+      need(x.chars>=20,`${x.name} เป็นภาพสแกน ใช้ PDF ที่เลือกข้อความได้ หรือแปลงภาพเป็นข้อความก่อน`);
+      need(rooms.selected===cid,'สลับห้องก่อนเตรียมไฟล์เสร็จ');
+      files.push({name:x.name,kind:x.kind,text:await rooms.fileText(x.id)});
     }
     const have=room.itemsOf(id).map(q=>q.stem);
-    job.text=`AI กำลังร่างข้อสอบ ${gen.count} ข้อ`;refresh(ctx,id);
-    const list=questionsFrom(await rooms.askAi(questionRequest({course,clo,files,...gen,have})),{have}).slice(0,gen.count);
-    need(list.length,'AI ไม่พบเนื้อหาที่ตรงกับ CLO นี้ในไฟล์ ตรวจว่าใส่ไฟล์ถูก CLO แล้วลองอีกครั้ง');
+    const input={course,clo,files,...gen,have};
+    job.text=`กำลังร่างข้อสอบ ${gen.count} ข้อ`;refresh(ctx,id);
+    const list=gen.cloud?questionsFrom(await rooms.askAi(questionRequest(input)),{have}).slice(0,gen.count):lessonDrafts(input);
+    need(list.length,gen.cloud?'ไม่พบเนื้อหาที่ตรงกับ CLO นี้ ตรวจไฟล์แล้วลองอีกครั้ง':'ยังสร้างข้อใหม่จากข้อความนี้ไม่ได้ ลองเลือกรูปแบบผสม เพิ่มไฟล์ที่มีนิยามหรือคำอธิบาย หรือเขียนข้อสอบเอง');
     need(rooms.selected===cid,'สลับห้องก่อนร่างเสร็จ กลับมาที่ห้องเดิมแล้วกดร่างอีกครั้ง');
-    await rooms.addQuestions(id,list,{made:'ai',source:files.map(x=>x.name).join(', ')});
-    ctx.jobs.delete(key);
+    need(rooms.current?.clos.some(x=>x.id===id),'รายการ CLO เปลี่ยนไปแล้ว กรุณาเลือกใหม่');
+    await rooms.addQuestions(id,list,{made:gen.cloud?'ai':'extract',source:files.map(x=>x.name).join(', ')});
+    ctx.jobs.delete(key);gen.cloud=false;
     ctx.say(`${clo.code} มีข้อสอบรออนุมัติ ${list.length} ข้อ${list.length<gen.count?' เนื้อหาในไฟล์พอสำหรับเท่านี้':''}`);
-    if(ctx.parts[0]==='clo'&&ctx.parts[1]===id&&ctx.parts[2]!=='edit'){ctx.go(`clo/${id}/wait`);document.getElementById('q-list')?.scrollIntoView({block:'start'})}
+    if(ctx.parts[0]==='clo'&&ctx.parts[1]===id&&ctx.parts[2]!=='edit'){ctx.go(`clo/${id}/wait`);requestAnimationFrame(()=>document.getElementById('q-list')?.scrollIntoView({block:'start'}))}
   }catch(error){Object.assign(job,{busy:false,error:error?.message||reason(error)})}
   refresh(ctx,id);
 }
@@ -3847,6 +4025,10 @@ function teachAction(ctx,act,node,event){
   if(act==='t-clo-file')dropFiles(ctx,act,d,[...node.files]);
   else if(act==='t-lesson')dropFiles(ctx,act,d,[...node.files]);
   else if(act==='t-clo-ai')ctx.state.form.ai=node.checked;
+  else if(act==='t-mode'){
+    const gen=genOf(ctx,d.clo),f=node.form.elements;
+    Object.assign(gen,{cloud:node.checked,count:+f.count.value||10,mix:f.mix.value,note:f.note.value});ctx.render({focus:'g-cloud'});
+  }
   else if(act==='t-by-hand'){const form=ctx.state.form;form.step='edit';form.error='';if(!form.clos.length)form.clos=[{id:'',code:'CLO1',title:'',topics:[]}];ctx.render({top:true})}
   else if(act==='t-pick-file'){pull(ctx).step='file';ctx.render({top:true})}
   else if(act==='t-row-add'){const form=pull(ctx);form.clos.push({id:'',code:'CLO'+(form.clos.length+1),title:'',topics:[]});ctx.render({focus:'f-title-'+(form.clos.length-1)})}
@@ -3867,6 +4049,7 @@ function teachAction(ctx,act,node,event){
   else if(act==='t-save-question')saveQuestion(ctx,node,event);
   else if(act==='t-open')run(ctx,node,()=>rooms.openExam(d.clo),'นักศึกษาในห้องทำข้อสอบชุดนี้ได้แล้ว');
   else if(act==='t-close')run(ctx,node,()=>rooms.closeExam(d.clo),'ปิดข้อสอบแล้ว ผลเดิมยังอยู่');
+  else if(act==='t-code')run(ctx,node,()=>rooms.issueCode(),'สร้างรหัสห้องใหม่แล้ว');
   else if(act==='t-member')run(ctx,node,()=>rooms.decideMember(d.uid,d.to),{in:'รับเข้าห้องแล้ว',no:'บันทึกว่าไม่รับแล้ว',off:'นำออกจากห้องแล้ว'}[d.to]);
   else if(act==='t-label')rooms.labelMember(d.uid,node.value).then(()=>ctx.say('บันทึกแล้ว'),error=>ctx.say(error.message));
   else if(act==='t-members-csv')sheet(ctx,'รายชื่อ-'+rooms.current.name,[['ชื่อ','อีเมล','รหัสนักศึกษาหรือกลุ่ม','วันที่อนุมัติ'],...learnersOf(rooms.room).map(m=>[m.name,m.email,m.label||'',when(m.answered)])]);

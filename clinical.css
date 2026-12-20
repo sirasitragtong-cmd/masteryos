@@ -714,6 +714,8 @@ section>.lv-key{margin-top:.6rem}
 .work-card{display:grid;justify-items:center;text-align:center;gap:.6rem;background:#fff6dd;border-radius:22px;padding:1.8rem 1rem}
 .work-card .cl-dots{min-height:22px;align-items:flex-end}
 .clo-work{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start}
+.gen-grid.local{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr)}
+#q-list{scroll-margin-top:6rem}
 .clo-work h2{font-size:1.25rem}
 .gen-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem;align-items:end}
 .file-list li{display:flex;justify-content:space-between;align-items:center;gap:.8rem;border-top:1px solid var(--line);padding:.45rem 0}
@@ -805,3 +807,9 @@ section>.lv-key{margin-top:.6rem}
 .cl-search+p,.cl-search~.cr-cards{margin-top:1rem}
 .round{border-top:1px solid var(--line);padding-top:.3rem}
 .round>summary{min-height:44px;padding-block:.6rem}
+
+.join-code{font:600 1.42rem/1.4 ui-monospace,Consolas,monospace;letter-spacing:.14em;text-transform:uppercase;max-width:100%;color:var(--ink)}
+.invite-code{border-left:5px solid #007969}
+.invite-code output{background:#e2f6ef;border-radius:.65rem;padding:.45rem .85rem;color:#075347;font-size:1.65rem}
+.invite-code details[open] p{margin:.65rem 0}
+#join-error:empty{display:none}
