@@ -698,7 +698,9 @@ section>.lv-key{margin-top:.6rem}
 .exam-state{font-size:.9rem;font-weight:650}
 .exam-state.on{color:#00605a}
 .exam-state.on:before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:#18958a;margin-inline-end:.4rem}
-.clo-head{display:grid;gap:.5rem}
+.clo-head{display:grid;gap:.5rem;overflow-wrap:anywhere}
+.work-card,.file-list .tick b,.clo-work .notice{overflow-wrap:anywhere}
+.clo-work .lv-block,.file-list li{min-width:0}
 .clo-head h1{font-size:clamp(1.5rem,2.6vw,2.1rem)}
 .clo-head ul{margin:0;padding-inline-start:1.3rem;columns:2 20rem}
 
