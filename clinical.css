@@ -828,3 +828,6 @@ section>.lv-key{margin-top:.6rem}
 .draft-list summary {padding:2px 0 6px}
 .draft-list details[open] summary,.pack summary {color:#006660}
 .draft-list details p,.q-card .keep-lines {overflow-wrap:anywhere}
+.map-target,.map-target label,.map-target select{max-width:100%;min-width:0}
+.map-target select{display:block;width:100%;text-overflow:ellipsis;margin-top:.5rem}
+.q-card .notice.warn{font-size:.94rem;line-height:1.6}
