@@ -4449,10 +4449,11 @@ async function authorDraft(input,ask,progress=()=>{}){
       const job={...input,round:turn,files:batch,have,level:input.level||'mix',note:input.note||'',count:Math.min(12,target+(target>2?2:0))};
       const request=questionRequest(job);
       progress('Gemini กำลังเขียนโจทย์ชุด '+slot);
-      const initial=candidates(await ask(request),job);
+      const send = spec => ask({...spec,onFallback:()=>progress('กำลังใช้ Gemini รุ่นสำรอง'+(spec.kind==='review'?' ตรวจเฉลยเดิมชุด ':' ร่างโจทย์ชุด ')+slot)});
+      const initial=candidates(await send(request),job);
       if(!initial.length)continue;
       progress('ให้ Gemini ลองตอบและตรวจหลักฐานชุด '+slot);
-      const final=reviewed(await ask(reviewRequest(job,initial,request)),initial);
+      const final=reviewed(await send(reviewRequest(job,initial,request)),initial);
       // Prefer breadth across selected material and question formats before taking extras.
       const take=q=>{
         const question=shuffled(q);list.push(question);
