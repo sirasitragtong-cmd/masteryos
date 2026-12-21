@@ -172,6 +172,9 @@ return { uncertain, oldPattern, revisionReason, scenarioDefault, scenarios };
 const part5 = (()=>{
 
 // Pure helpers: ids, CLO lists, exam sheets and scores. No page or network code here.
+const SITE_NAME='FORGE-A';
+// Keep the format stable so earlier versions can import the same question packs.
+const DRAFT_FORMAT='masteryos-drafts-1';
 const need=(ok,message='ข้อมูลไม่สมบูรณ์ ลองอีกครั้ง')=>{if(!ok)throw Error(message)};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const makeId=size=>[...crypto.getRandomValues(new Uint8Array(size/2))].map(x=>x.toString(16).padStart(2,'0')).join('').toUpperCase();
@@ -292,12 +295,12 @@ function csv(rows){
   return '\uFEFF'+rows.map(r=>r.map(v=>{const s=String(v??'');return '"'+(/^[=+\-@\t]/.test(s)&&typeof v!=='number'?"'"+s:s).replaceAll('"','""')+'"'}).join(',')).join('\r\n');
 }
 
-return { need, same, makeId, isClassId, line, prose, bytes, thresholdTitle, CLO_LIMIT, EXAM_LIMIT, ROUND_LIMIT, depths, letters, documentText, cleanClos, cleanQuestion, shuffled, keyRow, compile, tiers, tierOf, roundSheet, standing, standOf, average, csv };
+return { SITE_NAME, DRAFT_FORMAT, need, same, makeId, isClassId, line, prose, bytes, thresholdTitle, CLO_LIMIT, EXAM_LIMIT, ROUND_LIMIT, depths, letters, documentText, cleanClos, cleanQuestion, shuffled, keyRow, compile, tiers, tierOf, roundSheet, standing, standOf, average, csv };
 })();
 // lesson.js
 const part4 = (()=>{
 const { scenarios, uncertain, oldPattern, scenarioDefault } = part3;
-const { cleanQuestion, shuffled, line, need, documentText } = part5;
+const { SITE_NAME, DRAFT_FORMAT, cleanQuestion, shuffled, line, need, documentText } = part5;
 
 
 // Evidence never crosses a page. A colon, isolated term or list is NOT a definition.
@@ -516,8 +519,8 @@ function legacyDraft(q){
 const duplicateStem=(list,stem)=>list.some(q=>key(q.stem)===key(stem));
 function readPack(raw,clo,existing=[]){
   let pack;
-  try{pack=JSON.parse(raw.replace(/^\uFEFF/,''))}catch{throw Error('อ่านชุดร่างไม่ได้ เลือกไฟล์ JSON ของ MasteryOS')}
-  need(pack?.format==='masteryos-drafts-1'&&Array.isArray(pack.questions)&&pack.questions.length>0&&pack.questions.length<=50,'ใช้ชุดร่าง MasteryOS จำนวน 1–50 ข้อ');
+  try{pack=JSON.parse(raw.replace(/^\uFEFF/,''))}catch{throw Error('อ่านชุดร่างไม่ได้ เลือกไฟล์ JSON ของ '+SITE_NAME)}
+  need(pack?.format===DRAFT_FORMAT&&Array.isArray(pack.questions)&&pack.questions.length>0&&pack.questions.length<=50,'ใช้ชุดร่าง '+SITE_NAME+' จำนวน 1–50 ข้อ');
   need(pack.clo===clo.code&&(!pack.cloId||pack.cloId===clo.id)&&(!pack.title||key(pack.title)===key(clo.title)),'ชุดร่างนี้ไม่ตรงกับ CLO ที่เปิดอยู่');
   const list=[];
   for(const [i,x] of pack.questions.entries()){
@@ -1004,7 +1007,7 @@ return { draftMark, digest, reason, openCloud };
 // account-view.js
 const part6 = (()=>{
 const { icon, esc, when } = part1;
-const { isClassId } = part5;
+const { SITE_NAME, isClassId } = part5;
 
 
 // Pages that depend on the account: sign-in, choosing a classroom, asking to join, approvals, account.
@@ -1034,7 +1037,7 @@ function gatePage(ctx){
   return `<div class="wrap page cl-login">
     <section class="cl-door">
       <div class="cl-door-main">
-        <p class="eyeline">${icon('target',20)} MasteryOS · ห้องเรียนตาม CLO</p>
+        <p class="eyeline">${icon('target',20)} ${SITE_NAME} · ห้องเรียนตาม CLO</p>
         <h1>เรียนแล้วรู้เลยว่าเข้าใจข้อไหน</h1>
         <p class="cl-lead">เข้าสู่ระบบครั้งเดียว เลือกห้องเรียน ทำข้อสอบที่อาจารย์อนุมัติแล้ว และเห็นระดับของตัวเองในแต่ละ CLO</p>
         ${invited?`<p class="notice"><b>คุณได้รับคำเชิญเข้าห้องเรียน</b><br>เข้าสู่ระบบก่อน แล้วระบบจะพาไปที่ห้องให้เอง</p>`:''}
@@ -1058,7 +1061,7 @@ function gatePage(ctx){
 /* Header: one menu for students, another for teachers. */
 function cloudBar(ctx,brand){
   const {rooms}=ctx,room=rooms.current,[route]=ctx.parts;
-  if(rooms.phase!=='ready')return {side:'guest',html:`<div class="wrap mos-bar"><span class="mos-name">${brand}<span>MasteryOS<small>ห้องเรียนตาม CLO</small></span></span></div>`};
+  if(rooms.phase!=='ready')return {side:'guest',html:`<div class="wrap mos-bar"><span class="mos-name">${brand}<span>${SITE_NAME}<small>ห้องเรียนตาม CLO</small></span></span></div>`};
   const person=rooms.person,wait=pendingPeople(rooms),inside=room&&!['classes','join','admin','data'].includes(route),side=inside?sideOf(ctx):rooms.role==='teacher'?'teacher':'student';
   const menu=side==='teacher'?inside?
     [['class','CLO และข้อสอบ','target'],['members','สมาชิก','user',room.asked],['results','ผลการเรียน','chart']]:
@@ -1070,13 +1073,13 @@ function cloudBar(ctx,brand){
     ${side==='teacher'?`<a href="#outline">${icon('edit',16)} แก้ไขห้องและ CLO</a>`:''}<a href="#classes">${icon('grid',16)} สลับห้อง</a></div></div>`:'';
   const as=roleName(side)+(inside&&room.role==='learner'&&rooms.role==='teacher'?'ในห้องนี้':'');
   return {side,html:`<div class="wrap mos-bar">
-    <a class="mos-name" href="#classes" title="ห้องเรียนทั้งหมด">${brand}<span>MasteryOS<small>สำหรับ${roleName(side)}</small></span></a>
+    <a class="mos-name" href="#classes" title="ห้องเรียนทั้งหมด">${brand}<span>${SITE_NAME}<small>สำหรับ${roleName(side)}</small></span></a>
     <nav class="mos-menu" aria-label="เมนู${roleName(side)}" style="--menu:${menu.length}">${menu.map(([key,label,glyph,n])=>`<a href="#${key}"${current(key)}>${icon(glyph,20)}<span>${esc(label)}${n?` <b class="cl-count">${n}<span class="sr-only"> คำขอเข้าห้อง</span></b>`:''}</span></a>`).join('')}</nav>
     <nav class="mos-util cl-util" aria-label="บัญชี">${rooms.admin?`<a class="cl-admin" href="#admin"${current('admin')}>${icon('shield',18)} ผู้ดูแล${wait?` <b class="cl-count">${wait}<span class="sr-only"> คำขอ</span></b>`:''}</a>`:''}
       <a class="cl-me" href="#data"${current('data')}>${face(person.name,rooms.me.uid)}<span class="sr-only">บัญชีของฉัน </span><span><b>${esc(person.name)}</b><small>${as}</small></span></a></nav>
   </div>${ribbon}`};
 }
-const cloudFoot=ctx=>`<div class="wrap mos-foot"><div><strong>MasteryOS</strong>ใช้เพื่อการเรียนการสอน ข้อสอบทุกข้อผ่านการอนุมัติจากอาจารย์ของห้อง</div>${ctx.rooms.phase==='ready'?'<div class="actions"><a href="#classes">ห้องเรียนทั้งหมด</a><a href="#data">บัญชีและข้อมูลของฉัน</a></div>':''}</div>`;
+const cloudFoot=ctx=>`<div class="wrap mos-foot"><div><strong>${SITE_NAME}</strong>ใช้เพื่อการเรียนการสอน ข้อสอบทุกข้อผ่านการอนุมัติจากอาจารย์ของห้อง</div>${ctx.rooms.phase==='ready'?'<div class="actions"><a href="#classes">ห้องเรียนทั้งหมด</a><a href="#data">บัญชีและข้อมูลของฉัน</a></div>':''}</div>`;
 
 /* Classrooms */
 const stateWord={code:['lock','กรอกรหัสเพื่อส่งคำขอ'],asked:['clock','รออาจารย์อนุมัติ'],no:['alert','อาจารย์ยังไม่รับคำขอ'],off:['lock','อาจารย์นำออกจากห้องแล้ว'],gone:['lock','ห้องนี้ไม่มีแล้ว'],loading:['clock','กำลังเปิดห้อง']};
@@ -3894,7 +3897,7 @@ const { revisionReason, scenarioDefault } = part3;
 const { legacyDraft } = part4;
 const { icon, esc, pct, when, lineBar } = part1;
 const { uploadHint } = part9;
-const { depths, letters, standOf, roundSheet, average, EXAM_LIMIT, CLO_LIMIT, thresholdTitle } = part5;
+const { SITE_NAME, depths, letters, standOf, roundSheet, average, EXAM_LIMIT, CLO_LIMIT, thresholdTitle } = part5;
 const { badge, ring, tierKey, answerBlock } = part7;
 const { backHub, face, inviteLink } = part6;
 const { classroomQr } = part11;
@@ -4040,7 +4043,7 @@ function cloPage(ctx){
         ${gen.cloud?consent:''}
         ${job?.error?`<p class="notice warn" role="alert">${esc(job.error)}</p>`:''}<div class="actions"><button class="btn blue" id="g-go"${files.length&&!thresholdTitle(clo)?'':' disabled'}>${icon('spark',18)} ${gen.cloud?(q.wait.length+q.use.length?'ร่างเพิ่มด้วย Gemini':'ร่างด้วย Gemini'):'ดูตัวอย่างข้อสอบ'}</button><a class="plain-link" href="#clo/${id}/edit/new">เขียนข้อสอบเอง</a></div>${thresholdTitle(clo)?'<p class="notice warn"><a href="#outline/repair">แก้หัวข้อจากไฟล์ CLO เดิม</a> ก่อนสร้างโจทย์ให้ตรงผลการเรียนรู้</p>':files.length?'':'<p class="small muted">ใส่ไฟล์เรียนก่อน ปุ่มจะใช้ได้</p>'}</form>`}${gen.cloud?'':'<p class="small muted">ระบบอ่านเงื่อนไขจากข้อความในไฟล์ เช่น ช่วงเวลา ข้อจำกัด และการติดตามผล หากข้อมูลไม่ครบจะร่างให้น้อยกว่าที่ขอ โปรดตรวจต้นฉบับและเฉลยก่อนอนุมัติ</p>'}
       ${!job?.busy&&!job?.preview&&!job?.reading&&!thresholdTitle(clo)?`<details class="pack" id="pack"><summary>นำเข้าชุดร่างจากไฟล์ JSON</summary>
-      <label class="stack">เลือกชุดร่าง MasteryOS สำหรับ ${esc(clo.code)}<input type="file" id="draft-pack" accept=".json,application/json" data-change="t-pack" data-clo="${id}"></label><p class="small muted">สูงสุด 50 ข้อ ขนาดไม่เกิน 1 MB ตรวจตัวอย่างได้ก่อนบันทึก</p></details>`:''}
+      <label class="stack">เลือกชุดร่าง ${SITE_NAME} สำหรับ ${esc(clo.code)}<input type="file" id="draft-pack" accept=".json,application/json" data-change="t-pack" data-clo="${id}"></label><p class="small muted">สูงสุด 50 ข้อ ขนาดไม่เกิน 1 MB ตรวจตัวอย่างได้ก่อนบันทึก</p></details>`:''}
     </section></div>
     ${job?.preview&&!job.busy?draftPreview(id,job):''}
     <section class="stack"><h2 id="q-list">3. ตรวจและอนุมัติทีละข้อ</h2><nav class="lv-tabs" aria-label="สถานะข้อสอบ">${Object.entries(words).map(([k,[w]])=>`<a href="#clo/${id}/${k}"${k===show?' aria-current="page"':''}>${w} ${q[k].length}</a>`).join('')}</nav>
@@ -4491,7 +4494,7 @@ return { closeStem, sourceSet, candidates, reviewed, authorDraft };
 const part13 = (()=>{
 const { revisionReason } = part3;
 const { when } = part1;
-const { need, line, csv, average, standOf, roundSheet, thresholdTitle, CLO_LIMIT } = part5;
+const { SITE_NAME, DRAFT_FORMAT, need, line, csv, average, standOf, roundSheet, thresholdTitle, CLO_LIMIT } = part5;
 const { reason } = part2;
 const { pagesText, outlineRequest, outlineFrom, outlineByRule } = part14;
 const { authorDraft } = part15;
@@ -4529,7 +4532,7 @@ function run(ctx,button,job,done=''){
   (away?Promise.race([work,away]):work).then(()=>settle(done),error=>settle(error?.message||reason(error)));
 }
 const fileName=name=>name.replace(/[\\/:*?"<>|]+/g,' ').trim();
-const sheet=(ctx,name,rows)=>ctx.download(`MasteryOS-${fileName(name)}.csv`,csv(rows),'text/csv;charset=utf-8');
+const sheet=(ctx,name,rows)=>ctx.download(`${SITE_NAME}-${fileName(name)}.csv`,csv(rows),'text/csv;charset=utf-8');
 
 function signIn(ctx,button){
   if(ctx.gate.busy)return;
@@ -4840,7 +4843,7 @@ function exportStudio(ctx){
   const p=jobOf(ctx,'studio')?.preview;
   if(!ctx.rooms.canAsk||!p)return;
   const questions=p.list.filter((_,i)=>!p.omit.has(i)).map(({evidence,...q})=>q);
-  if(questions.length)ctx.download('MasteryOS-'+fileName(p.clo.code)+'-drafts.json',JSON.stringify({format:'masteryos-drafts-1',clo:p.clo.code,title:p.clo.title,questions},null,2),'application/json');
+  if(questions.length)ctx.download(SITE_NAME+'-'+fileName(p.clo.code)+'-drafts.json',JSON.stringify({format:DRAFT_FORMAT,clo:p.clo.code,title:p.clo.title,questions},null,2),'application/json');
 }
 function teachAction(ctx,act,node,event){
   if(!act.startsWith('t-'))return false;
@@ -4955,10 +4958,12 @@ return { accountAction, openForm, teachAction, dropFiles, learnAction };
 const part0 = (()=>{
 const { esc } = part1;
 const { openCloud } = part2;
+const { SITE_NAME } = part5;
 const { gatePage, loadingPage, cloudBar, cloudFoot, hubPage, joinPage, adminPage, accountPage } = part6;
 const { learnClassPage, examPage, resultPage } = part7;
 const { studioPage, formPage, teachClassPage, cloPage, membersPage, resultsPage, personPage } = part8;
 const { accountAction, teachAction, learnAction, openForm, dropFiles } = part13;
+
 
 
 
@@ -5089,7 +5094,8 @@ function render({top=false,focus='',calm=false}={}){
   if(calm&&markup===shown)return;
   main.innerHTML=shown=markup;
   const heading=main.querySelector('h1');
-  document.title=(heading?.innerText.trim().replace(/\s+/g,' ').slice(0,90)||'ห้องเรียนตาม CLO')+' | MasteryOS';
+  const pageTitle=rooms.phase==='ready'&&heading?.innerText.trim().replace(/\s+/g,' ').slice(0,90);
+  document.title=pageTitle?pageTitle+' | '+SITE_NAME:SITE_NAME+' · ห้องเรียนตาม CLO';
   if(!top)for(const id of open){const d=el(id);if(d?.tagName==='DETAILS')d.open=true}
   const target=focus&&el(focus)||(top?heading||main:oldId&&el(oldId)||oldMarkup&&[...main.querySelectorAll('[data-act]')].find(x=>x.outerHTML===oldMarkup));
   if(top)window.scrollTo(0,0);

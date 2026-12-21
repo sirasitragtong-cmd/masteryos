@@ -62,7 +62,7 @@
   font-display: swap;
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
-/* MasteryOS. One shared visual language for every page. */
+/* One shared visual language for every page. */
 :root{--ink:#163855;--teal:#006f69;--mint:#dff6f0;--gold:#ffcc63;--rust:#ad4432;--cloud:#f5f8f7;--muted:#4b6373;--line:#cadadf;--blue:#214fae;--white:#fff;--heading:'Mitr','Anuphan',sans-serif;--text:'Anuphan','Tahoma',sans-serif;color-scheme:light;font:400 17px/1.58 var(--text);color:var(--ink);background:#fbfdfb;scroll-padding:14px}
 *,:before,:after{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:flex;flex-direction:column}
