@@ -4630,6 +4630,7 @@ const genOf=(ctx,clo)=>(ctx.state.gen??={})[ctx.rooms.selected+'|'+clo]??={count
 function cloPage(ctx){
   const [,id,tab,qid]=ctx.parts,{rooms}=ctx,c=rooms.current,room=rooms.room,clo=c.clos.find(x=>x.id===id);
   if(!clo)return `<div class="wrap page stack cr-work">${classLink}<h1>ไม่พบ CLO นี้</h1><p>รายการ CLO อาจถูกแก้ไขแล้ว</p></div>`;
+  if(tab==='edit'&&qid==='pair'&&!thresholdTitle(clo))return `<div class="wrap page stack cr-work"><a class="cr-back" href="#clo/${id}">กลับไป ${esc(clo.code)}</a><h1>เขียนข้อสอบคู่ขนาน A/B</h1><p>${esc(clo.title)}</p>${pairForm(clo)}</div>`;
   if(tab==='edit')return questionForm(ctx,clo,qid);
   const q=splitItems(room,id),files=room.filesOf(id),exam=room.exam(id),job=jobOf(ctx,id),gen=genOf(ctx,id),show=['wait','use','off'].includes(tab)?tab:q.wait.length||!q.use.length?'wait':'use';
   const inside=new Set(exam?.open?exam.ids:[]),regular=q.use.filter(x=>!abOf(x)),fresh=dual(exam)?0:regular.filter(x=>!inside.has(x.id)).length,list=q[show];
@@ -4657,7 +4658,7 @@ function cloPage(ctx){
         <label>จุดเน้นของรอบนี้<input name="note" id="g-note" maxlength="300" value="${esc(gen.note)}" placeholder="เช่น ให้เปรียบเทียบสองทางเลือก"></label>
         <p class="small muted">ชุดละ 1–20 ข้อ · เพิ่มได้หลายรอบ เก็บร่างเดิมไว้ทุกครั้ง</p>
         ${gen.cloud?bankControl(ctx,id,gen)+consent:''}
-        ${job?.error?`<p class="notice warn" role="alert">${esc(job.error)}</p>`:''}<div class="actions"><button class="btn blue" id="g-go"${files.length&&!thresholdTitle(clo)?'':' disabled'}>${icon('spark',18)} ${gen.cloud?(q.wait.length+q.use.length?'ร่างเพิ่มด้วย Gemini':'ร่างด้วย Gemini'):'ดูตัวอย่างข้อสอบ'}</button><a class="plain-link" href="#clo/${id}/edit/new">เขียนข้อสอบเอง</a></div>${thresholdTitle(clo)?'<p class="notice warn"><a href="#outline/repair">แก้หัวข้อจากไฟล์ CLO เดิม</a> ก่อนสร้างโจทย์ให้ตรงผลการเรียนรู้</p>':files.length?'':'<p class="small muted">ใส่ไฟล์เรียนก่อน ปุ่มจะใช้ได้</p>'}</form>`}${gen.cloud?'':'<p class="small muted">ระบบอ่านเงื่อนไขจากข้อความในไฟล์ เช่น ช่วงเวลา ข้อจำกัด และการติดตามผล หากข้อมูลไม่ครบจะร่างให้น้อยกว่าที่ขอ โปรดตรวจต้นฉบับและเฉลยก่อนอนุมัติ</p>'}
+        ${job?.error?`<p class="notice warn" role="alert">${esc(job.error)}</p>`:''}<div class="actions"><button class="btn blue" id="g-go"${files.length&&!thresholdTitle(clo)?'':' disabled'}>${icon('spark',18)} ${gen.cloud?(q.wait.length+q.use.length?'ร่างเพิ่มด้วย Gemini':'ร่างด้วย Gemini'):'ดูตัวอย่างข้อสอบ'}</button><a class="plain-link" href="#clo/${id}/edit/new">เขียนข้อสอบเอง</a>${thresholdTitle(clo)?'':`<a id="write-pair" class="plain-link" href="#clo/${id}/edit/pair">เขียนคู่ A/B เอง</a>`}</div>${thresholdTitle(clo)?'<p class="notice warn"><a href="#outline/repair">แก้หัวข้อจากไฟล์ CLO เดิม</a> ก่อนสร้างโจทย์ให้ตรงผลการเรียนรู้</p>':files.length?'':'<p class="small muted">ใส่ไฟล์เรียนก่อน ปุ่มจะใช้ได้</p>'}</form>`}${gen.cloud?'':'<p class="small muted">ระบบอ่านเงื่อนไขจากข้อความในไฟล์ เช่น ช่วงเวลา ข้อจำกัด และการติดตามผล หากข้อมูลไม่ครบจะร่างให้น้อยกว่าที่ขอ โปรดตรวจต้นฉบับและเฉลยก่อนอนุมัติ</p>'}
       ${!job?.busy&&!job?.preview&&!job?.reading&&!thresholdTitle(clo)?`<details class="pack" id="pack"><summary>นำเข้าชุดร่างจากไฟล์ JSON</summary>
       <label class="stack">เลือกชุดร่าง ${SITE_NAME} สำหรับ ${esc(clo.code)}<input type="file" id="draft-pack" accept=".json,application/json" data-change="t-pack" data-clo="${id}"></label><p class="small muted">สูงสุด 50 ข้อ ขนาดไม่เกิน 1 MB ตรวจตัวอย่างได้ก่อนบันทึก</p></details>`:''}
     </section></div>
@@ -4766,10 +4767,35 @@ function studioPage(ctx){
     ${job?.error?`<p role="alert" class="notice warn">${esc(job.error)}</p>`:''}
     <div class="actions"><button class="btn blue" id="g-go">${v.have?.length?'ร่างเพิ่มด้วย Gemini':'ร่างด้วย Gemini'}</button></div>
     </form>`}
+    ${!job?.busy&&!job?.preview?`<details id="write-pair" class="lv-block"><summary><b>เขียนคู่ A/B เองโดยไม่ใช้ AI</b></summary><p>ใช้รหัส CLO และผลลัพธ์การเรียนรู้ที่กรอกไว้ด้านบน ไม่ต้องแนบไฟล์ เขียนได้ครั้งละหนึ่งคู่ แล้วนำไฟล์ที่ดาวน์โหลดไปใช้ในเมนู “นำเข้าชุดร่างจากไฟล์ JSON” ของ CLO เดียวกัน</p>${pairForm()}</details>`:''}
     ${!job?.busy&&v.files?.length?'<div><button type="button" class="plain-link" data-act="t-studio-clear">เริ่มใหม่โดยล้างไฟล์ชั่วคราวในหน้านี้</button></div>':''}</div>`;
 }
 
-return { jobOf, splitItems, formPage, teachClassPage, genOf, cloPage, membersPage, learnersOf, resultsPage, personPage, studioPage };
+function pairForm(clo){
+  return `<form data-submit="t-write-pair" id="pair-form" data-clo="${esc(clo?.id||'studio')}" class="stack q-form">
+    <p class="notice">ใช้สถานการณ์ต่างกันเพื่อวัดทักษะเดียวกัน ให้ทั้งสองข้อใช้ขั้นตอนคิดใกล้เคียงกัน และไม่เฉลยกันเอง อาจารย์ต้องตรวจและอนุมัติทีละข้อก่อนเปิดสอบ</p>
+    <div class="gen-grid">
+      <label>หัวข้อร่วม<input name="topic" required maxlength="140" list="pair-topics"></label>
+      <label>ระดับการคิด<select name="level">${levelOptions('C3')}</select></label>
+      <label>ความยากเป้าหมาย<select name="difficulty">${Object.entries(difficulty).map(([key,x])=>`<option value="${key}"${key==='mid'?' selected':''}>${x}</option>`).join('')}</select></label>
+    </div>
+    <datalist id="pair-topics">${(clo?.topics||[]).map(t=>`<option value="${esc(t)}"></option>`).join('')}</datalist>
+    <fieldset class="pick-type"><legend>รูปแบบทั้งสองชุด</legend><label class="tick"><input type="radio" name="type" value="mcq" checked> ปรนัย 4 ตัวเลือก</label><label class="tick"><input type="radio" name="type" value="short"> อัตนัยตอบสั้น</label></fieldset>
+    <div class="ab-sides">${['A','B'].map(side=>`<div class="stack">
+      <h2>ชุด ${side}</h2>
+      <label>คำถาม ${side}<textarea name="stem${side}" required minlength="15" maxlength="4000" rows="4"></textarea></label>
+      <fieldset class="only-mcq stack"><legend>เลือกวงกลมหน้าคำตอบที่ถูกของชุด ${side}</legend>
+        ${letters.slice(0,4).map((x,i)=>`<div class="opt-row"><input aria-label="ชุด ${side} ข้อ ${x} ถูก" type="radio" name="answer${side}" value="${i}"><b>${x}</b><textarea maxlength="800" rows="1" name="option${side}" aria-label="ชุด ${side} ตัวเลือก ${x}"></textarea></div>`).join('')}
+      </fieldset>
+      <label class="only-short">แนวคำตอบและเกณฑ์ให้คะแนน ${side}<textarea name="model${side}" maxlength="3000" rows="4"></textarea></label>
+      <label>อธิบายเหตุผล ${side}<textarea name="why${side}" minlength="15" maxlength="3000" rows="3" required></textarea></label>
+      <label>ที่มา ${side}<input name="ref${side}" minlength="2" maxlength="200" placeholder="ชื่อเอกสารและหน้า" required></label>
+    </div>`).join('')}</div>
+    <p class="ac-error" role="alert"></p><div><button type="submit" class="btn blue">${clo?'บันทึกทั้งคู่เพื่อรออนุมัติ':'ดาวน์โหลดร่างคู่นี้'}</button></div>
+  </form>`;
+}
+
+return { jobOf, splitItems, formPage, teachClassPage, genOf, cloPage, membersPage, learnersOf, resultsPage, personPage, studioPage, pairForm };
 })();
 // compose.js
 const part18 = (()=>{
@@ -5195,7 +5221,7 @@ const { abCSV } = part9;
 const { revisionReason } = part5;
 const { settings, tuneAction, references } = part11;
 const { when } = part1;
-const { SITE_NAME, DRAFT_FORMAT, need, line, csv, average, standOf, roundSheet, thresholdTitle, CLO_LIMIT } = part4;
+const { SITE_NAME, DRAFT_FORMAT, need, line, makeId, csv, average, standOf, roundSheet, thresholdTitle, CLO_LIMIT } = part4;
 const { reason } = part2;
 const { pagesText, outlineRequest, outlineFrom, outlineByRule } = part18;
 const { authorDraft } = part19;
@@ -5556,6 +5582,7 @@ function exportStudio(ctx){
 function teachAction(ctx,act,node,event){
   if(!act.startsWith('t-'))return false;
   const {rooms}=ctx,d=node.dataset;
+  if(act==='t-write-pair'){savePair(ctx,node);return true}
   if(act==='t-filter-level'){
     for(const card of document.querySelectorAll('.q-card[data-thinking]'))card.hidden=!!node.value&&card.dataset.thinking!==node.value;
     return true;
@@ -5706,7 +5733,42 @@ function learnAction(ctx,act,node){
   return true;
 }
 
-return { accountAction, openForm, teachAction, dropFiles, learnAction };
+function manualPair(values,clo,existing=[]){
+  const pair=makeId(16),type=values.get('type'),level=values.get('level'),topic=line(values.get('topic'),140),difficulty=values.get('difficulty');
+  need(topic,'ใส่หัวข้อร่วมของทั้งสองข้อ');
+  const questions=['A','B'].map(form=>{
+    const options=type==='mcq'?values.getAll('option'+form).map(v=>v.trim()):[];
+    const answer=type==='mcq'?Number(values.get('answer'+form)??-1):values.get('model'+form)?.trim();
+    if(type==='mcq')need(options.length===4&&options.every(Boolean)&&new Set(options).size===4&&answer>=0&&answer<4,'ใส่ 4 ตัวเลือกที่ต่างกันและเลือกคำตอบที่ถูกในชุด '+form);
+    else need(answer?.length>=6,'ระบุแนวคำตอบและเกณฑ์ให้คะแนนในชุด '+form);
+    return {stem:values.get('stem'+form),type,topic,level,options,answer,ref:values.get('ref'+form),why:values.get('why'+form),
+      parallel:{pair,form,difficulty}};
+  });
+  return readPack(JSON.stringify({format:DRAFT_FORMAT,clo:clo.code,title:clo.title,questions}),clo,existing);
+}
+async function savePair(ctx,node){
+  const f=node.querySelector('[role=alert]'),button=node.querySelector('button'),id=node.dataset.clo,studio=id==='studio';
+  if(button.disabled)return;
+  button.disabled=true;f.textContent='';
+  try{
+    const {rooms}=ctx,cid=rooms.selected,form=studio?document.getElementById('studio').elements:null;
+    const clo=studio?{code:line(form.code.value,32),title:line(form.title.value,600)}:rooms.current.clos.find(x=>x.id===id);
+    need(clo?.code&&clo?.title,'กรอกรหัส CLO และผลลัพธ์การเรียนรู้ด้านบนก่อนดาวน์โหลด');
+    need(!thresholdTitle(clo),'กรุณาตรวจหัวข้อ CLO ก่อนเขียนข้อสอบ');
+    const questions=manualPair(new FormData(node),clo,studio?[]:rooms.room.itemsOf(id));
+    if(studio){
+      ctx.download(SITE_NAME+'-'+fileName(clo.code)+'-AB-'+questions[0].parallel.pair.slice(0,6)+'.json',JSON.stringify({format:DRAFT_FORMAT,clo:clo.code,title:clo.title,questions},null,2),'application/json');
+      return;
+    }
+    await rooms.addQuestions(id,questions,{made:'hand',preview:true,classId:cid,code:clo.code,title:clo.title});
+    if(rooms.selected===cid&&document.getElementById('pair-form')===node){
+      ctx.go('clo/'+id+'/wait');ctx.say('บันทึกทั้งคู่แล้ว ตรวจและอนุมัติแยกทีละข้อ');
+    }
+  }catch(error){f.textContent=error?.message||reason(error)}
+  finally{button.disabled=false}
+}
+
+return { accountAction, openForm, teachAction, dropFiles, learnAction, manualPair };
 })();
 // main.js
 const part0 = (()=>{
