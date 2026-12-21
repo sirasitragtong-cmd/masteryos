@@ -4525,7 +4525,12 @@ const classLink=`<a href="#class" class="cr-back">${icon('back',18)} CLO ทั�
 const aiNote=`<p class="small muted ai-note">${icon('shield',16)} <span>Gemini แผนฟรีมีโควตา Google อาจให้ผู้ตรวจอ่านข้อมูลและใช้พัฒนาบริการ ห้ามส่งข้อมูลส่วนตัว ข้อมูลผู้ป่วย หรือเอกสารลับ <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">เงื่อนไข</a></span></p>`;
 const consent=`${aiNote}<label class="tick ai-ok"><input type="checkbox" required name="consent" id="g-consent"><span>ยืนยันสิทธิ์ส่งเนื้อหาและต้นแบบที่เลือกในรอบนี้ให้ Google เพื่อร่างและตรวจข้อสอบ (เฉพาะผู้สอนอายุ 18 ปีขึ้นไป)</span></label>`;
 const spinner='<span class="cl-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
-const working=(job,id='job')=>`<div class="work-card" id="${id}" role="status">${spinner}<b>${esc(job.text)}</b>${job.note?`<span class="small">${esc(job.note)}</span>`:''}</div>`;
+const working=(job,id='job')=>job.pause?`<form id="review-pause" class="stack lv-block" data-submit="t-continue-review" data-token="${job.pause.token}">
+    <b role="status">${esc(job.text)}</b><p>ร่างนี้เก็บในแท็บนี้เท่านั้น อย่ารีเฟรชหรือปิดแท็บ เมื่อโควตาพร้อม กดยืนยันเพื่อตรวจร่างเดิมและทำชุดที่เหลือต่อ ระบบจะไม่ส่งซ้ำเอง</p>
+    <p class="small muted">ไฟล์ที่เลือกรอบนี้ · ${esc(job.pause.sources.join(', '))}</p>
+    ${consent}
+    <div class="actions"><button type="submit" id="resume-review" class="btn blue">ตรวจร่างเดิมต่อ</button><button type="button" class="plain-link" data-act="t-stop-review" data-token="${job.pause.token}">ยกเลิกการตรวจ</button></div>
+    </form>`:`<div class="work-card" id="${id}" role="status">${spinner}<b>${esc(job.text)}</b>${job.note?`<span class="small">${esc(job.note)}</span>`:''}</div>`;
 const jobOf=(ctx,clo)=>ctx.jobs.get(clo==='studio'?'studio':ctx.rooms.selected+'|'+clo)||null;
 const splitItems=(room,clo)=>{
   const all=room.itemsOf(clo);
@@ -4643,10 +4648,10 @@ function cloPage(ctx){
     ${abOpen(room,id,ctx.state.abSelection?.[rooms.selected+'|'+id])}
     <p class="small muted">ข้อความในไฟล์เรียนบันทึกใน Firebase สำหรับอาจารย์ของห้องนี้ ห้ามใช้ข้อมูลผู้ป่วยจริงหรือเอกสารลับ</p>
     <div class="clo-work"><section class="lv-block stack"><h2>1. ไฟล์ที่ใช้เรียน</h2>
-      ${job?.preview?'<p>หากต้องการเปลี่ยนไฟล์ ให้บันทึกหรือยกเลิกตัวอย่างก่อน</p>':job?.reading?working(job,'job-read'):dropZone({id:'lesson-file',act:'t-lesson',clo:id,title:'ลากไฟล์เรียนมาวาง',text:uploadHint,accept:'.pdf,.docx,.pptx,.txt',multiple:true})}
+      ${job?.busy?'<p>ร่างหรือตรวจข้อสอบให้เสร็จก่อนเปลี่ยนไฟล์</p>':job?.preview?'<p>หากต้องการเปลี่ยนไฟล์ ให้บันทึกหรือยกเลิกตัวอย่างก่อน</p>':job?.reading?working(job,'job-read'):dropZone({id:'lesson-file',act:'t-lesson',clo:id,title:'ลากไฟล์เรียนมาวาง',text:uploadHint,accept:'.pdf,.docx,.pptx,.txt',multiple:true})}
       <p class="small muted">${rooms.canAsk?'อ่านจากข้อความในเอกสาร ถ้า PDF เป็นภาพทั้งไฟล์ ระบบจะส่งภาพเป็นช่วงเมื่อกดใช้ Gemini เท่านั้น หลังโหลดเว็บใหม่ให้เลือกไฟล์สแกนอีกครั้ง':'ใช้ไฟล์ที่เลือกข้อความได้ หากเป็นภาพสแกนให้แปลงเป็นข้อความก่อน'}</p>
       ${job?.fileError?`<p class="notice warn" role="alert">${esc(job.fileError)}</p>`:''}
-      ${files.length&&!job?.preview?`<ul class="file-list">${files.map(f=>`<li><label class="tick"><input type="checkbox" id="use-${f.id}" data-change="t-use-file" data-clo="${id}" data-id="${f.id}"${gen.off.includes(f.id)?'':' checked'}><span><b>${esc(f.name)}</b><small>${f.pages} ${f.kind==='pptx'?'สไลด์':'หน้า'} · ${Number(f.chars||0).toLocaleString('th-TH')} ตัวอักษร${f.cut?' · ใช้เฉพาะช่วงต้นเพราะยาวมาก':''}${f.chars<20?ctx.pdfs.has(f.id)?' · ไฟล์ภาพสแกน':' · ภาพสแกน เลือกไฟล์นี้ใหม่ก่อนสร้างข้อสอบ':''}</small></span></label>
+      ${files.length&&!job?.preview&&!job?.busy?`<ul class="file-list">${files.map(f=>`<li><label class="tick"><input type="checkbox" id="use-${f.id}" data-change="t-use-file" data-clo="${id}" data-id="${f.id}"${gen.off.includes(f.id)?'':' checked'}><span><b>${esc(f.name)}</b><small>${f.pages} ${f.kind==='pptx'?'สไลด์':'หน้า'} · ${Number(f.chars||0).toLocaleString('th-TH')} ตัวอักษร${f.cut?' · ใช้เฉพาะช่วงต้นเพราะยาวมาก':''}${f.chars<20?ctx.pdfs.has(f.id)?' · ไฟล์ภาพสแกน':' · ภาพสแกน เลือกไฟล์นี้ใหม่ก่อนสร้างข้อสอบ':''}</small></span></label>
         <button class="plain-link danger" data-act="t-file-out" data-id="${f.id}" aria-label="ลบไฟล์ ${esc(f.name)}">${icon('trash',17)} ลบ</button></li>`).join('')}</ul>`:''}</section>
     <section class="lv-block stack"><h2>2. ร่างข้อสอบจากไฟล์</h2>${job?.busy?working(job):job?.preview?`<p>มีตัวอย่าง ${job.preview.list.length} ข้อให้ตรวจด้านล่าง</p><p class="small muted">เลือกเฉพาะข้อที่ต้องการเก็บได้</p>`:`<form class="stack" data-submit="t-generate" data-input="t-tune" data-clo="${id}">${rooms.canAsk?`<div id="g-mode" class="ai-mode"><label class="tick"><input type="checkbox" name="cloud" id="g-cloud"  data-change="t-mode" data-clo="${id}"${gen.cloud?' checked':''}><b>ใช้ Gemini ร่างและตรวจโจทย์</b></label><p class="small">${gen.cloud?'ระบบส่งเนื้อหาจากไฟล์ที่เลือก เป้าหมาย CLO จุดเน้น และต้นแบบที่เลือก จากนั้นให้ AI ลองตอบอีกครั้งโดยไม่เห็นเฉลยปรนัย':'ใช้กฎในเครื่อง เหมาะกับเอกสารที่มีเงื่อนไขชัดเจน ไม่ส่งเนื้อหาให้ AI'}</p></div>`:''}
         ${gen.cloud?abSettings(gen,clo.topics):''}
@@ -5440,6 +5445,25 @@ async function addLessons(ctx,clo,files){
   Object.assign(job,{reading:false,text:'',fileError:errors.join(' ')});
   refresh(ctx,clo);
 }
+// Retry the identical review, only after the teacher re-confirms. No durable cache of unreviewed keys.
+async function withReviewPause(input,ask,progress,job){
+  return authorDraft(input,async spec=>{
+    for(;;){
+      try{return await ask(spec)}
+      catch(error){
+        if(spec.kind!=='review'||!/โควตา|quota|resource.exhausted|429/i.test(error?.message||''))throw error;
+        const token=makeId(16);
+        const cont=await new Promise(resolve=>{
+          job.pause={token,resolve,sources:input.files.map(f=>f.name)};
+          try{progress('Gemini ร่างโจทย์แล้ว แต่โควตาตรวจเต็ม')}
+          catch(e){delete job.pause;throw e}
+        });
+        if(!cont)throw Error('ยกเลิกการตรวจแล้ว ไม่มีการบันทึกข้อที่ยังตรวจไม่ครบ');
+        progress('กำลังตรวจเฉลยและหลักฐานจากร่างเดิม');
+      }
+    }
+  },progress);
+}
 async function generate(ctx,node){
   const {rooms}=ctx,id=node.dataset.clo,gen=genOf(ctx,id),f=node.elements,cid=rooms.selected,key=cid+'|'+id,room=rooms.room,clo=rooms.current.clos.find(x=>x.id===id),course=rooms.current.name;
   const prev=jobOf(ctx,id);
@@ -5469,7 +5493,7 @@ async function generate(ctx,node){
       Object.assign(input,await references(rooms,gen,room));
       check();
       gen.round=input.round+Math.ceil(gen.count/10);
-      job.info=await authorDraft(input,r=>{check();return rooms.askAi(r)},text=>{check();job.text=text;refresh(ctx,id)});
+      job.info=await withReviewPause(input,r=>{check();need(chosen.every(x=>room.filesOf(id).some(y=>y.id===x.id)),'ไฟล์เรียนเปลี่ยนไป กรุณาร่างใหม่');return rooms.askAi(r)},text=>{check();job.text=text;refresh(ctx,id)},job);
       gen.round=job.info.next;
     }
     check();
@@ -5565,7 +5589,7 @@ async function studio(ctx,node){
     check();
     const input={...v,files:docs,clo,course:'',...await references(rooms,v,null)};
     v.round++;
-    const info=await authorDraft(input,r=>{check();return rooms.askAi(r)},update);
+    const info=await withReviewPause(input,r=>{check();return rooms.askAi(r)},update,job);
     check();v.round=info.next;v.have.push(...info.list.map(q=>q.stem));
     job.info=info;
     job.preview={clo,list:info.list,made:'ai',asked:v.count*(v.parallel?2:1),archive:[],omit:new Set()};
@@ -5582,6 +5606,13 @@ function exportStudio(ctx){
 function teachAction(ctx,act,node,event){
   if(!act.startsWith('t-'))return false;
   const {rooms}=ctx,d=node.dataset;
+  if(act==='t-continue-review'||act==='t-stop-review'){
+    const job=jobOf(ctx,ctx.parts[0]==='classes'?'studio':ctx.parts[1]);
+    const resume=act==='t-continue-review';
+    if(!job?.pause||job.pause.token!==d.token||resume&&!node.elements.consent.checked)return true;
+    const {resolve}=job.pause;
+    delete job.pause;resolve(resume);return true;
+  }
   if(act==='t-write-pair'){savePair(ctx,node);return true}
   if(act==='t-filter-level'){
     for(const card of document.querySelectorAll('.q-card[data-thinking]'))card.hidden=!!node.value&&card.dataset.thinking!==node.value;
@@ -5768,7 +5799,7 @@ async function savePair(ctx,node){
   finally{button.disabled=false}
 }
 
-return { accountAction, openForm, teachAction, dropFiles, learnAction, manualPair };
+return { accountAction, openForm, withReviewPause, teachAction, dropFiles, learnAction, manualPair };
 })();
 // main.js
 const part0 = (()=>{
