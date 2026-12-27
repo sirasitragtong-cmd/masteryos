@@ -65,8 +65,30 @@ function lineBar(value){
 
 return { esc, href, pct, when, icon, starRow, lineBar };
 })();
+// next-tap.js
+const part2 = (()=>{
+
+// A screen change can put a different answer under a stationary finger.
+// Check the viewport coordinates in capture, before a label can activate a radio.
+function nextTapGuard() {
+  let last;
+  return event => {
+    // Keyboard and assistive activation produce clicks without a tap count.
+    if (!(event.detail > 0) || event.button !== 0) return false;
+    const {timeStamp:at,clientX:x,clientY:y}=event;
+    if (last && at>=last.at && at-last.at<350 && Math.hypot(x-last.x,y-last.y)<=20) {
+      return true;
+    }
+    const action=event.target.closest?.('[data-act]')?.dataset.act;
+    last=['s-go','s-continue','s-review','p-check','p-next'].includes(action)?{at,x,y}:null;
+    return false;
+  };
+}
+
+return { nextTapGuard };
+})();
 // core.js
-const part4 = (()=>{
+const part5 = (()=>{
 
 // Pure helpers: ids, CLO lists, exam sheets and scores. No page or network code here.
 const SITE_NAME='FORGE-A';
@@ -211,8 +233,8 @@ function csv(rows){
 return { SITE_NAME, DRAFT_FORMAT, need, same, makeId, isClassId, line, prose, bytes, poolOf, practiceRow, thresholdTitle, CLO_LIMIT, EXAM_LIMIT, ROUND_LIMIT, depths, cognitive, levels, levelName, letters, documentText, cleanClos, cleanQuestion, shuffled, keyRow, compile, tiers, tierOf, roundSheet, standing, standOf, average, csv };
 })();
 // parallel.js
-const part3 = (()=>{
-const { levels, line, need, makeId, average, roundSheet } = part4;
+const part4 = (()=>{
+const { levels, line, need, makeId, average, roundSheet } = part5;
 
 // A draft carries temporary pairing data. The private item keeps it with its provenance.
 // The published sheet and answer key need only a form label, never the pairing or teacher's notes.
@@ -375,7 +397,7 @@ function reports(room,clo,people){
 return { difficulty, abOf, dual, matchPair, paired, importPairs, bankPairs, forPublish, pairCheck, orderedForms, completeRound, validPicks, formBreakdown, pearson, analyse, reports };
 })();
 // scenarios.js
-const part5 = (()=>{
+const part6 = (()=>{
 
 // Local reasoning patterns. Extract the constraints from one page at a time.
 // A title, page number, medicine name or filename alone can never trigger an item.
@@ -483,10 +505,10 @@ function scenarios(p,add){
 return { uncertain, oldPattern, revisionReason, scenarioDefault, scenarios };
 })();
 // lesson.js
-const part6 = (()=>{
-const { scenarios, uncertain, oldPattern, scenarioDefault } = part5;
-const { SITE_NAME, DRAFT_FORMAT, levels, cleanQuestion, shuffled, line, need, documentText } = part4;
-const { importPairs } = part3;
+const part7 = (()=>{
+const { scenarios, uncertain, oldPattern, scenarioDefault } = part6;
+const { SITE_NAME, DRAFT_FORMAT, levels, cleanQuestion, shuffled, line, need, documentText } = part5;
+const { importPairs } = part4;
 
 
 // Evidence never crosses a page. A colon, isolated term or list is NOT a definition.
@@ -729,7 +751,7 @@ function readPack(raw,clo,existing=[]){
 return { lessonDrafts, legacyDraft, duplicateStem, readPack };
 })();
 // path.js
-const part7 = (()=>{
+const part8 = (()=>{
 
 // Practice only. C1..C6 are the teacher's labels, not measured difficulties.
 const stageSize=5;
@@ -939,9 +961,9 @@ function levelName(skill){
 return { stageSize, bossSize, freshState, pathOf, startStage, answerStage, finishStage, nextStreak, missionOf, levelName };
 })();
 // draft-box.js
-const part8 = (()=>{
-const { cleanQuestion, line, need, same } = part4;
-const { matchPair, paired } = part3;
+const part9 = (()=>{
+const { cleanQuestion, line, need, same } = part5;
+const { matchPair, paired } = part4;
 
 
 const boxMark='mos-drafts|';
@@ -1066,13 +1088,13 @@ function restorePreview(saved,clo,archive=[]){
 return { boxMark, saveDrafts, readDrafts, clearDrafts, clearAllDrafts, restorePreview };
 })();
 // data.js
-const part2 = (()=>{
-const { abOf, dual, completeRound, forPublish, pairCheck, matchPair, paired } = part3;
-const { revisionReason } = part5;
-const { legacyDraft, duplicateStem } = part6;
-const { need, same, makeId, isClassId, line, prose, bytes, cleanClos, cleanQuestion, compile, keyRow, CLO_LIMIT, EXAM_LIMIT, ROUND_LIMIT, poolOf, practiceRow } = part4;
-const { nextStreak } = part7;
-const { clearAllDrafts } = part8;
+const part3 = (()=>{
+const { abOf, dual, completeRound, forPublish, pairCheck, matchPair, paired } = part4;
+const { revisionReason } = part6;
+const { legacyDraft, duplicateStem } = part7;
+const { need, same, makeId, isClassId, line, prose, bytes, cleanClos, cleanQuestion, compile, keyRow, CLO_LIMIT, EXAM_LIMIT, ROUND_LIMIT, poolOf, practiceRow } = part5;
+const { nextStreak } = part8;
+const { clearAllDrafts } = part9;
 
 
 
@@ -1672,9 +1694,9 @@ function openCloud(backend,{disk,session,changed,adminHash=adminDigest}){
 return { draftMark, GOAL_STEP, digest, reason, openCloud };
 })();
 // account-view.js
-const part9 = (()=>{
+const part10 = (()=>{
 const { icon, esc, when } = part1;
-const { SITE_NAME, isClassId } = part4;
+const { SITE_NAME, isClassId } = part5;
 
 
 // Pages that depend on the account: sign-in, choosing a classroom, asking to join, approvals, account.
@@ -1856,10 +1878,10 @@ function accountPage(ctx){
 return { backHub, waitPage, tone, face, inviteLink, sideOf, loadingPage, gatePage, cloudBar, cloudFoot, hubPage, joinPage, adminPage, accountPage };
 })();
 // parallel-view.js
-const part11 = (()=>{
+const part12 = (()=>{
 const { esc, pct } = part1;
-const { levelName } = part4;
-const { dual, difficulty, abOf, bankPairs, reports, formBreakdown } = part3;
+const { levelName } = part5;
+const { dual, difficulty, abOf, bankPairs, reports, formBreakdown } = part4;
 
 
 
@@ -1938,12 +1960,12 @@ function abCSV(room,clo,people,v){
 return { roundSummary, abOpen, abResults, abCSV };
 })();
 // learn-view.js
-const part10 = (()=>{
+const part11 = (()=>{
 const { icon, esc, pct, when, lineBar } = part1;
-const { letters, standOf, roundSheet, average, tierOf, tiers, ROUND_LIMIT } = part4;
-const { dual, orderedForms } = part3;
-const { roundSummary } = part11;
-const { draftMark } = part2;
+const { letters, standOf, roundSheet, average, tierOf, tiers, ROUND_LIMIT } = part5;
+const { dual, orderedForms } = part4;
+const { roundSummary } = part12;
+const { draftMark } = part3;
 
 
 
@@ -2107,12 +2129,12 @@ function resultPage(ctx){
 return { badge, ring, tierKey, spot, saveDraft, readDraft, fitDraft, startDraft, answered, examAct, examListPage, examPage, answerBlock, resultPage };
 })();
 // play-view.js
-const part12 = (()=>{
+const part13 = (()=>{
 const { icon, esc, lineBar, starRow } = part1;
-const { letters, shuffled } = part4;
-const { pathOf, freshState, startStage, missionOf, nextStreak, levelName } = part7;
-const { waitPage } = part9;
-const { examAct, examListPage } = part10;
+const { letters, shuffled } = part5;
+const { pathOf, freshState, startStage, missionOf, nextStreak, levelName } = part8;
+const { waitPage } = part10;
+const { examAct, examListPage } = part11;
 
 
 
@@ -2296,10 +2318,10 @@ function markGuide(ctx){
 return { todayIs, stageName, runKey, stateOf, keepState, openPlay, questionView, missionCard, starText, reviewList, finishHead, playPage, pathPage, guideSeen, markGuide };
 })();
 // play-actions.js
-const part13 = (()=>{
-const { answerStage, finishStage, nextStreak } = part7;
-const { reason } = part2;
-const { keepState, todayIs, markGuide } = part12;
+const part14 = (()=>{
+const { answerStage, finishStage, nextStreak } = part8;
+const { reason } = part3;
+const { keepState, todayIs, markGuide } = part13;
 
 
 
@@ -2401,7 +2423,7 @@ function playKey(ctx,event){
 return { playAction, playKey };
 })();
 // sample.js
-const part15 = (()=>{
+const part16 = (()=>{
 
 // Local tutorial only. Answer indices are zero-based, just like the practice sheet.
 const sampleNote = 'คำถามตัวอย่างนี้ใช้ฝึกวิธีเล่น ไม่ใช่ข้อสอบของชั้นเรียน ระบบไม่บันทึกคะแนน';
@@ -2564,11 +2586,11 @@ const samplePractice = [
 return { sampleNote, sampleClo, samplePractice };
 })();
 // guide.js
-const part14 = (()=>{
+const part15 = (()=>{
 const { icon, esc } = part1;
-const { freshState, startStage } = part7;
-const { samplePractice, sampleNote, sampleClo } = part15;
-const { questionView, finishHead, reviewList } = part12;
+const { freshState, startStage } = part8;
+const { samplePractice, sampleNote, sampleClo } = part16;
+const { questionView, finishHead, reviewList } = part13;
 
 
 
@@ -2626,8 +2648,8 @@ function guidePage(ctx){
 return { guidePage };
 })();
 // cognitive.js
-const part18 = (()=>{
-const { cognitive, levels, need, prose, line } = part4;
+const part19 = (()=>{
+const { cognitive, levels, need, prose, line } = part5;
 
 // A shortcut to a normal, editable plan. Pool selection still happens at approval.
 const spreads={5:[1,1,1,1,1,0],10:[2,2,3,2,1,0],15:[3,3,4,3,2,0]};
@@ -2694,11 +2716,11 @@ function referencePrompt({examples=[],guides=[]}){
 return { practiceSizes, practicePreset, blueprint, remaining, batchPlan, describeLevels, assignment, BANK, examplesOf, guidesOf, asExample, referencePrompt };
 })();
 // compose.js
-const part20 = (()=>{
-const { difficulty } = part3;
-const { assignment, referencePrompt } = part18;
-const { uncertain, oldPattern } = part5;
-const { need, line, prose, cleanClos, cleanQuestion, shuffled, depths, documentText } = part4;
+const part21 = (()=>{
+const { difficulty } = part4;
+const { assignment, referencePrompt } = part19;
+const { uncertain, oldPattern } = part6;
+const { need, line, prose, cleanClos, cleanQuestion, shuffled, depths, documentText } = part5;
 
 
 
@@ -2860,8 +2882,8 @@ function outlineByRule(text,tableRows=[]){
 return { pagesText, outlineRequest, outlineFrom, questionRequest, questionsFrom, outlineByRule };
 })();
 // outcome-column.js
-const part22 = (()=>{
-const { documentText } = part4;
+const part23 = (()=>{
+const { documentText } = part5;
 
 // A PDF text stream can alternate columns, or place the assessment column after
 // the first two outcomes. Locate the repeated CLO header and use page coordinates.
@@ -2916,9 +2938,9 @@ function outcomeColumn(items){
 return { outcomeColumn };
 })();
 // reader.js
-const part21 = (()=>{
-const { need, prose, documentText } = part4;
-const { outcomeColumn } = part22;
+const part22 = (()=>{
+const { need, prose, documentText } = part5;
+const { outcomeColumn } = part23;
 
 
 // Reads PDF, PPTX, DOCX and text files in this browser. Nothing is uploaded from here.
@@ -3155,13 +3177,13 @@ async function scanWindow(file,numbers,loader=loadPdfReader){
 return { FILE_LIMIT, PDF_LIMIT, uploadHint, PDF_INLINE, TEXT_LIMIT, readWord, readSlides, pdfLines, readPdf, base64, readFile, scanWindow };
 })();
 // author.js
-const part19 = (()=>{
-const { difficulty, matchPair } = part3;
-const { blueprint, batchPlan, remaining, describeLevels, assignment } = part18;
-const { need, line, depths, levels, levelName, shuffled, makeId, DRAFT_FORMAT } = part4;
-const { questionsFrom, questionRequest } = part20;
-const { uncertain } = part5;
-const { scanWindow } = part21;
+const part20 = (()=>{
+const { difficulty, matchPair } = part4;
+const { blueprint, batchPlan, remaining, describeLevels, assignment } = part19;
+const { need, line, depths, levels, levelName, shuffled, makeId, DRAFT_FORMAT } = part5;
+const { questionsFrom, questionRequest } = part21;
+const { uncertain } = part6;
+const { scanWindow } = part22;
 
 
 
@@ -3435,14 +3457,14 @@ async function authorDraft(input,ask,progress=()=>{}){
 return { copyPrompt, closeStem, sourceSet, candidates, reviewed, authorDraft };
 })();
 // studio-controls.js
-const part17 = (()=>{
-const { levels, cognitive, levelName, need, line, prose, thresholdTitle } = part4;
-const { BANK, blueprint, examplesOf, guidesOf, asExample, practiceSizes, practicePreset } = part18;
-const { copyPrompt } = part19;
-const { scenarioDefault } = part5;
-const { difficulty } = part3;
+const part18 = (()=>{
+const { levels, cognitive, levelName, need, line, prose, thresholdTitle } = part5;
+const { BANK, blueprint, examplesOf, guidesOf, asExample, practiceSizes, practicePreset } = part19;
+const { copyPrompt } = part20;
+const { scenarioDefault } = part6;
+const { difficulty } = part4;
 const { esc } = part1;
-const { readFile } = part21;
+const { readFile } = part22;
 
 
 
@@ -3697,8 +3719,8 @@ async function tuneAction(ctx,act,node,event){
 return { levelOptions, distribution, abSettings, levelControl, bankControl, settings, suggest, references, tuneAction };
 })();
 // practice-report.js
-const part23 = (()=>{
-const { csv, need, poolOf } = part4;
+const part24 = (()=>{
+const { csv, need, poolOf } = part5;
 const { esc, icon, lineBar, pct } = part1;
 
 
@@ -3906,7 +3928,7 @@ function examRoundNote({total,counted,reasons=[]}){
 return { practiceReport, practicePanel, practiceCsv, examRoundNote };
 })();
 // qr-library.js
-const part25 = (()=>{
+const part26 = (()=>{
 
 /*
 qrcode-generator 2.0.4, https://github.com/kazuhikoarase/qrcode-generator
@@ -6174,8 +6196,8 @@ const stringToBytes = qrcode.stringToBytes;
 return { qrcode, stringToBytes };
 })();
 // qr.js
-const part24 = (()=>{
-const { qrcode } = part25;
+const part25 = (()=>{
+const { qrcode } = part26;
 
 function classroomQr(url,id='cr-qr'){
   if(!/^https?:\/\/[\x21-\x7e]+$/.test(url)||url.length>2150)return '';
@@ -6196,22 +6218,22 @@ function classroomQr(url,id='cr-qr'){
 return { classroomQr };
 })();
 // teach-view.js
-const part16 = (()=>{
-const { abOf, bankPairs, difficulty, dual } = part3;
-const { abOpen, abResults, roundSummary } = part11;
-const { abSettings, bankControl, levelControl, levelOptions, distribution } = part17;
-const { revisionReason, scenarioDefault } = part5;
-const { legacyDraft } = part6;
+const part17 = (()=>{
+const { abOf, bankPairs, difficulty, dual } = part4;
+const { abOpen, abResults, roundSummary } = part12;
+const { abSettings, bankControl, levelControl, levelOptions, distribution } = part18;
+const { revisionReason, scenarioDefault } = part6;
+const { legacyDraft } = part7;
 const { icon, esc, pct, when, lineBar } = part1;
-const { uploadHint } = part21;
-const { SITE_NAME, depths, levelName, levels, letters, standOf, roundSheet, average, poolOf, practiceRow, EXAM_LIMIT, CLO_LIMIT, thresholdTitle } = part4;
-const { badge, ring, tierKey, answerBlock } = part10;
-const { backHub, face, inviteLink } = part9;
-const { missionOf, pathOf, freshState } = part7;
-const { practicePanel, practiceReport, practiceCsv } = part23;
-const { GOAL_STEP } = part2;
-const { saveDrafts, readDrafts, clearDrafts, restorePreview } = part8;
-const { classroomQr } = part24;
+const { uploadHint } = part22;
+const { SITE_NAME, depths, levelName, levels, letters, standOf, roundSheet, average, poolOf, practiceRow, EXAM_LIMIT, CLO_LIMIT, thresholdTitle } = part5;
+const { badge, ring, tierKey, answerBlock } = part11;
+const { backHub, face, inviteLink } = part10;
+const { missionOf, pathOf, freshState } = part8;
+const { practicePanel, practiceReport, practiceCsv } = part24;
+const { GOAL_STEP } = part3;
+const { saveDrafts, readDrafts, clearDrafts, restorePreview } = part9;
+const { classroomQr } = part25;
 
 
 
@@ -6727,21 +6749,21 @@ function pairForm(clo){
 return { draftBox, jobOf, splitItems, formPage, practiceIssue, teachClassPage, poolIssue, genOf, cloPage, editCandidate, membersPage, learnersOf, practiceResults, resultsPage, personPage, studioPage, pairForm };
 })();
 // actions.js
-const part26 = (()=>{
-const { dual } = part3;
-const { abCSV } = part11;
-const { revisionReason } = part5;
-const { settings, tuneAction, references } = part17;
+const part27 = (()=>{
+const { dual } = part4;
+const { abCSV } = part12;
+const { revisionReason } = part6;
+const { settings, tuneAction, references } = part18;
 const { when } = part1;
-const { SITE_NAME, DRAFT_FORMAT, need, line, makeId, csv, average, standOf, roundSheet, thresholdTitle, CLO_LIMIT } = part4;
-const { reason } = part2;
-const { pagesText, outlineRequest, outlineFrom, outlineByRule } = part20;
-const { authorDraft } = part19;
-const { lessonDrafts, readPack, legacyDraft } = part6;
-const { readFile } = part21;
-const { readDraft, saveDraft, fitDraft, answered, spot } = part10;
-const { poolOf, cleanQuestion } = part4;
-const { jobOf, genOf, learnersOf, draftBox, practiceIssue, poolIssue, editCandidate, practiceResults } = part16;
+const { SITE_NAME, DRAFT_FORMAT, need, line, makeId, csv, average, standOf, roundSheet, thresholdTitle, CLO_LIMIT } = part5;
+const { reason } = part3;
+const { pagesText, outlineRequest, outlineFrom, outlineByRule } = part21;
+const { authorDraft } = part20;
+const { lessonDrafts, readPack, legacyDraft } = part7;
+const { readFile } = part22;
+const { readDraft, saveDraft, fitDraft, answered, spot } = part11;
+const { poolOf, cleanQuestion } = part5;
+const { jobOf, genOf, learnersOf, draftBox, practiceIssue, poolIssue, editCandidate, practiceResults } = part17;
 
 
 
@@ -7436,15 +7458,17 @@ return { accountAction, openForm, withReviewPause, teachAction, dropFiles, learn
 // main.js
 const part0 = (()=>{
 const { esc } = part1;
-const { openCloud } = part2;
-const { SITE_NAME } = part4;
-const { gatePage, loadingPage, cloudBar, cloudFoot, hubPage, joinPage, adminPage, accountPage } = part9;
-const { examListPage, examPage, resultPage } = part10;
-const { pathPage, playPage } = part12;
-const { playAction, playKey } = part13;
-const { guidePage } = part14;
-const { studioPage, formPage, teachClassPage, cloPage, membersPage, resultsPage, personPage } = part16;
-const { accountAction, teachAction, learnAction, openForm, dropFiles } = part26;
+const { nextTapGuard } = part2;
+const { openCloud } = part3;
+const { SITE_NAME } = part5;
+const { gatePage, loadingPage, cloudBar, cloudFoot, hubPage, joinPage, adminPage, accountPage } = part10;
+const { examListPage, examPage, resultPage } = part11;
+const { pathPage, playPage } = part13;
+const { playAction, playKey } = part14;
+const { guidePage } = part15;
+const { studioPage, formPage, teachClassPage, cloPage, membersPage, resultsPage, personPage } = part17;
+const { accountAction, teachAction, learnAction, openForm, dropFiles } = part27;
+
 
 
 
@@ -7623,11 +7647,17 @@ function dispatch(event){
     if(['p-check','s-go','s-continue'].includes(act)){
       const buttons=main.querySelectorAll(act==='p-check'?'[data-act="p-next"]':'[data-act^="s-"]');
       for(const b of buttons)b.style.pointerEvents='none';
-      setTimeout(()=>{for(const b of buttons)b.style.removeProperty('pointer-events')},280);
+      setTimeout(()=>{for(const b of buttons)b.style.removeProperty('pointer-events')},350);
     }
   }
   catch(error){console.error('action',act,error);say(error?.message&&/[\u0e00-\u0e7f]/.test(error.message)?error.message:'ยังทำรายการนี้ไม่ได้ ลองอีกครั้ง')}
 }
+const isRepeatTap=nextTapGuard();
+document.addEventListener('click',event=>{
+  if(!isRepeatTap(event))return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+},true);
 for(const type of ['click','change','input','submit'])document.addEventListener(type,dispatch);
 document.addEventListener('keydown',event=>playKey(ctx,event));
 document.addEventListener('pointerdown',()=>{pressed=true});
